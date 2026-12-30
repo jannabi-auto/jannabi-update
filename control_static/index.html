@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🐵 잔나비</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230-ui2" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=20261230-ui2" />
+  <link rel="stylesheet" href="/static/redesign.css?v=20261230-v12" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
+</head>
+<body>
+  <!-- 실전계좌 경고 배너 (실전 주문 모드 시 최상단 경고) -->
+  <div class="real-mode-banner hidden" id="realModeBanner" role="alert">
+    🔴 <strong>실전계좌 운영 중 (real)</strong> ·
+    1종목 한도: <strong class="tabular" id="realModeBannerCap">한도 제한 없음 (균등 배분)</strong>
+    <span id="realModeBannerSub">(예비비 5% 제외 · 선착순 통합 5슬롯 95% ÷ 5 · 종목당 19.0%)</span>
+  </div>
+
+  <!-- 봇 정지 중 경고 배너 (봇이 정지 상태일 때만 노출) -->
+  <div class="bot-stopped-banner" id="botStoppedBanner" role="alert">
+    <div class="bot-stopped-banner-inner">
+      <span class="bot-stopped-pulse" aria-hidden="true"></span>
+      <span class="bot-stopped-text">
+        ⚠️ <strong>자동매매 봇이 현재 [정지됨] 상태입니다</strong> — 실시간 시세만 표시되며 자동 매수·청산 및 알림은 중지되어 있습니다.
+      </span>
+      <button type="button" class="btn btn-start btn-xs bot-stopped-start-btn" id="bannerStartBotBtn">▶ 지금 봇 실행</button>
+    </div>
+  </div>
+
+  <!-- ===== 1줄 고정 최상단 헤더 ===== -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <!-- 좌측: 로고 + 핵심 상태 칩 2개 -->
+      <div class="topbar-left">
+        <h1 class="brand-title">🐵 잔나비</h1>
+        <span class="status-pill stopped" id="botStatusBadge">
+          <span class="status-dot"></span>
+          <span id="botStatusText">⚪ 정지됨</span>
+        </span>
+        <span class="rt-pill idle" id="realtimeStatusBadge" title="키움 실시간 WebSocket(0B) 연결 상태">
+          <span id="realtimeStatusText">⚪ 실시간 대기</span>
+        </span>
+        <!-- 호환성 유지용 숨김 배지 -->
+        <span class="real-warn-pill hidden" id="realWarnPill" aria-hidden="true"></span>
+        <span class="slot-pill hidden" id="slotStatusBadge" aria-hidden="true"></span>
+      </div>
+
+      <!-- 중앙: 메인 탭 3개 -->
+      <nav class="tab-nav" role="tablist" aria-label="메인 화면 전환">
+        <button type="button" class="tab-btn active" id="tabControlBtn" data-tab="control" role="tab" aria-selected="true">
+          자동매매
+        </button>
+        <button type="button" class="tab-btn" id="tabDashboardBtn" data-tab="dashboard" role="tab" aria-selected="false">
+          잔나비마켓
+        </button>
+        <button type="button" class="tab-btn" id="tabCalendarBtn" data-tab="calendar" role="tab" aria-selected="false">
+          매매 달력
+        </button>
+      </nav>
+
+      <!-- 우측: 봇 실행/중지 + [🆕 업데이트] 배지 + ⚙️ 설정 드로어 버튼 -->
+      <div class="topbar-right">
+        <button type="button" class="btn btn-start btn-sm" id="startBotBtn">▶ 봇 실행</button>
+        <button type="button" class="btn btn-stop btn-sm" id="stopBotBtn" disabled>⏹ 봇 중지</button>
+        <button type="button" class="btn btn-update-badge btn-sm hidden" id="headerUpdateBtn" title="새 버전 업데이트 내역 확인 및 원클릭 적용">
+          🆕 새 버전 업데이트
+        </button>
+        <button type="button" class="btn btn-settings btn-sm" id="openSettingsDrawerBtn" aria-controls="settingsDrawer" aria-expanded="false" title="매매 모드·한도·전략·NXT·텔레그램·업데이트 설정">
+          ⚙️ 설정
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===== 얇은 1줄 운영 상태 요약 바 ===== -->
+  <div class="ops-bar" id="opsSummaryBar">
+    <div class="ops-bar-inner">
+      <div class="ops-pills-left">
+        <button type="button" class="ops-pill mode-test" id="opsModePill" data-open-settings title="클릭하여 매매 모드 및 한도 설정 열기">
+          연습 모드 1,000만
+        </button>
+        <span class="ops-divider" aria-hidden="true"></span>
+        <button type="button" class="ops-pill toggle-on" id="opsJzonePill" title="클릭하여 J존 자동매매 신규 진입 ON/OFF 즉시 전환">
+          <span class="ops-dot"></span>J존 <strong>ON</strong>
+        </button>
+        <button type="button" class="ops-pill toggle-on" id="opsNzonePill" title="클릭하여 N존 자동매매 신규 진입 ON/OFF 즉시 전환">
+          <span class="ops-dot"></span>N존 <strong>ON</strong>
+        </button>
+        <span class="ops-divider" aria-hidden="true"></span>
+        <button type="button" class="ops-pill neutral" id="opsNxtPill" data-open-settings title="클릭하여 NXT 시간대 설정 열기">
+          NXT <strong>ON</strong>
+        </button>
+        <button type="button" class="ops-pill neutral" id="opsPyramidPill" data-open-settings title="클릭하여 J존 불타기(+2%) 설정 열기">
+          불타기 <strong>OFF</strong>
+        </button>
+        <button type="button" class="ops-pill neutral" id="opsTelegramPill" title="클릭하여 텔레그램 알림 설정 열기">
+          <span class="tg-dot" id="opsTgDot"></span>텔레그램 <strong>OFF</strong>
+        </button>
+      </div>
+      <div class="ops-pills-right">
+        <span class="exchange-pill krx" id="activeExchangePill">시세: KRX</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 우측 슬라이드 [⚙️ 설정] 드로어 ===== -->
+  <div class="drawer-backdrop hidden" id="settingsDrawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="settingsDrawerTitle">
+    <aside class="settings-drawer" id="settingsDrawer">
+      <div class="drawer-header">
+        <div>
+          <h2 class="drawer-title" id="settingsDrawerTitle">⚙️ 운영 설정</h2>
+          <p class="drawer-subtitle">변경 사항은 자동 저장되며 봇에 즉시 반영됩니다.</p>
+        </div>
+        <button type="button" class="modal-close" id="closeSettingsDrawerBtn" aria-label="설정 닫기">✕</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- 숨김 호환 계좌 프로필 전환 (실전계좌 고정 운영) -->
+        <div class="profile-switch-group hidden" id="profileSwitchGroup" role="group" aria-hidden="true">
+          <button type="button" class="profile-btn" data-profile="모의계좌" data-mode="demo">모의계좌(demo)</button>
+          <button type="button" class="profile-btn profile-btn-real active" data-profile="실전계좌" data-mode="real">실전계좌(real)</button>
+        </div>
+
+        <!-- 섹션 1: 매매 모드 & 자금 -->
+        <section class="drawer-section">
+          <div class="drawer-section-title">1. 매매 모드 &amp; 자금</div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">연습 모드 (TEST_MODE)</strong>
+              <span class="drawer-row-desc">ON: 가상자금 1,000만 원 모의 체결 · OFF: 실제 실전계좌 주문</span>
+            </div>
+            <label class="switch-control" id="testModeToggleWrap">
+              <input type="checkbox" id="testModeToggle" checked />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              <strong class="mode-tag on" id="testModeTag">ON</strong>
+            </label>
+          </div>
+
+          <div class="drawer-field-box">
+            <div class="drawer-row-info">
+              <label class="drawer-row-label" for="realCapInput">실전 1종목 최대 매수 한도 (원)</label>
+              <span class="drawer-row-desc">0 또는 빈칸 입력 시 제한 없음(슬롯 균등 배분 그대로 적용)</span>
+            </div>
+            <div class="drawer-cap-row">
+              <input type="number" id="realCapInput" class="text-input tabular" min="0" step="10000" value="" placeholder="0 (제한 없음)" />
+              <button type="button" class="btn btn-primary btn-sm" id="saveRealCapBtn">적용</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 섹션 2: 전략 & 시간대 옵션 -->
+        <section class="drawer-section">
+          <div class="drawer-section-title">2. 전략 &amp; 시간대 옵션</div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">J존 자동매매</strong>
+              <span class="drawer-row-desc">OFF 시 신규 진입만 차단 (기존 보유 익절·손절 감시 유지)</span>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="jzoneEnabledToggle" checked />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <strong class="mode-tag on" id="jzoneEnabledTag">ON</strong>
+            </label>
+          </div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">N존 자동매매</strong>
+              <span class="drawer-row-desc">포착일 고정고점 익일 분할매수 (OFF 시 신규 진입만 차단)</span>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="nzoneEnabledToggle" checked />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <strong class="mode-tag on" id="nzoneEnabledTag">ON</strong>
+            </label>
+          </div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">J존 불타기 (+2%) 모드</strong>
+              <span class="drawer-row-desc">J1 후 +2% 상승 시 2차 매수 · 익절 +3.5%/+4.5%/+5.5% 전환 (N존 미적용)</span>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="pyramidModeToggle" />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <strong class="mode-tag off" id="pyramidModeTag">OFF</strong>
+            </label>
+          </div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">NXT 대체거래소 사용</strong>
+              <span class="drawer-row-desc">프리마켓(08:00~08:50) · 애프터마켓(15:40~20:00) ±1.5% 지정가</span>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="nxtEnabledToggle" checked />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <strong class="mode-tag on" id="nxtEnabledTag">ON</strong>
+            </label>
+          </div>
+
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">프리마켓 고점 갱신 (J존)</strong>
+              <span class="drawer-row-desc">08:00~08:50 호가 왜곡 방지를 위해 기본 OFF 권장</span>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="nxtPremarketRefToggle" />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <strong class="mode-tag off" id="nxtPremarketRefTag">OFF</strong>
+            </label>
+          </div>
+        </section>
+
+        <!-- 섹션 3: 알림 설정 -->
+        <section class="drawer-section">
+          <div class="drawer-section-title">3. 알림 설정</div>
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">텔레그램 실시간 알림</strong>
+              <span class="drawer-row-desc">매수·익절·손절·20선 삭제·자동스캔·일일 요약 즉시 수신</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm tg-open-btn" id="openTelegramBtn">
+              <span class="tg-dot" id="tgBtnDot"></span>
+              <span>설정 / 테스트</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 섹션 4: 프로그램 정보 & 업데이트 -->
+        <section class="drawer-section">
+          <div class="drawer-section-title">4. 프로그램 정보 &amp; 업데이트</div>
+          <div class="drawer-row">
+            <div class="drawer-row-info">
+              <strong class="drawer-row-label">현재 버전 <span class="version-pill tabular" id="settingsCurrentVersion">v1.2.0</span></strong>
+              <span class="drawer-row-desc" id="settingsUpdateStatus">업데이트 확인 대기 중</span>
+            </div>
+            <div class="drawer-update-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="checkUpdateBtn">🔄 업데이트 확인</button>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="settingsApplyUpdateBtn">지금 업데이트</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <main class="main-wrap">
+    <!-- 글로벌 알림 토스트 -->
+    <div class="toast-banner hidden" id="globalNotice" role="status"></div>
+
+    <!-- ==================== 탭 1: 자동매매 (3단 계층 구조) ==================== -->
+    <div id="panelControl" class="tab-panel">
+
+      <!-- [1단] 핵심 요약 4카드 + [? 전략 규칙 보기] 팝오버 -->
+      <section class="kpi-section">
+        <div class="kpi-section-bar">
+          <span class="kpi-section-title">운영 요약</span>
+          <div class="rules-popover-wrap">
+            <button type="button" class="btn-rules-help" id="toggleRulesPopoverBtn" aria-expanded="false" aria-controls="rulesPopover">
+              ? 전략 규칙 보기
+            </button>
+            <div class="rules-popover hidden" id="rulesPopover" role="region" aria-label="전략 매매 규칙">
+              <div class="rules-popover-header">
+                <strong>J존 · N존 핵심 매매 규칙</strong>
+                <button type="button" class="modal-close btn-xs-close" id="closeRulesPopoverBtn" aria-label="닫기">✕</button>
+              </div>
+              <div class="rules-popover-body">
+                <div class="rules-group">
+                  <div class="rules-group-title">J존 (눌림목 · 당일 고점 자동 갱신)</div>
+                  <div class="rule-chips">
+                    <span class="rule-chip">J1 -9% (45%)</span>
+                    <span class="rule-chip">J2 -11% (45%)</span>
+                    <span class="rule-chip danger">J3 -13% 전량 손절 (고정)</span>
+                    <span class="rule-chip up" id="tpRuleChip">익절 +4%(50%) · +5%(25%) · +6%(잔량) · 익절후 본절청산</span>
+                  </div>
+                </div>
+                <div class="rules-group">
+                  <div class="rules-group-title">N존 (급등주 익일 눌림 · 포착일 고가 고정)</div>
+                  <div class="rule-chips">
+                    <span class="rule-chip nzone-chip">N1 -3%(33%) · N2 -6%(33%) · N3 -9%(34%)</span>
+                    <span class="rule-chip danger">N4 -12% 전량 손절 (고정)</span>
+                    <span class="rule-chip up">익절 +5%(50%) · +6%(25%) · +7%(잔량) · 본절청산</span>
+                  </div>
+                </div>
+                <div class="rules-group">
+                  <div class="rules-group-title">공통 안전장치</div>
+                  <div class="rule-chips">
+                    <span class="rule-chip">15:15~15:20 일봉 20선 이탈 청산·대기 자동삭제</span>
+                    <span class="rule-chip">매매완료 즉시삭제 · 3영업일 만료 자동삭제</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="kpi-grid-4">
+          <!-- 1) 기준 자금 -->
+          <div class="kpi-card">
+            <div class="kpi-card-top">
+              <span class="kpi-label" id="budgetDepositLabel">기준 자금</span>
+              <span class="kpi-mini-tag" id="budgetLockTag">한도 제한 없음</span>
+            </div>
+            <strong class="kpi-val tabular" id="budgetDeposit">-</strong>
+            <div class="kpi-sub-row tabular">
+              <span>사용 가능(95%) <strong id="budgetUsable">-</strong></span>
+            </div>
+            <span class="kpi-footnote tabular" id="budgetDepositSub">조회 대기</span>
+            <span class="hidden" id="budgetReserveCashSub"></span>
+          </div>
+
+          <!-- 2) 통합 매수 슬롯 -->
+          <div class="kpi-card">
+            <div class="kpi-card-top">
+              <span class="kpi-label">통합 매수 슬롯</span>
+              <span class="kpi-mini-tag tabular" id="budgetSlotPctTag">95% ÷ 5 · 종목당 19.0%</span>
+            </div>
+            <strong class="kpi-val tabular" id="budgetActiveCount">0 / 5 사용 중</strong>
+            <div class="slot-progress-bar" id="slotProgressBar" aria-label="통합 5슬롯 사용 현황">
+              <span class="slot-seg"></span>
+              <span class="slot-seg"></span>
+              <span class="slot-seg"></span>
+              <span class="slot-seg"></span>
+              <span class="slot-seg"></span>
+            </div>
+            <div class="kpi-sub-row tabular">
+              <span>슬롯 배정금 <strong class="accent" id="budgetPerStock">-</strong></span>
+            </div>
+            <span class="kpi-footnote tabular" id="budgetBreakdown">선착순 통합 5슬롯 기준 (95% ÷ 5 · 종목당 19.0%)</span>
+            <span class="hidden" id="budgetWatchCountSub"></span>
+          </div>
+
+          <!-- 3) 실시간 평가손익 -->
+          <div class="kpi-card">
+            <div class="kpi-card-top">
+              <span class="kpi-label">실시간 평가손익</span>
+              <span class="kpi-mini-tag tabular" id="kpiHoldCountTag">보유 0종목</span>
+            </div>
+            <strong class="kpi-val tabular val-flat" id="kpiUnrealizedPl">0원</strong>
+            <div class="kpi-sub-row tabular">
+              <span id="kpiUnrealizedRate" class="val-flat">0.00%</span>
+            </div>
+            <span class="kpi-footnote tabular" id="kpiUnrealizedSub">현재 보유 종목 실시간 평가 합계</span>
+          </div>
+
+          <!-- 4) 당일 실현손익 -->
+          <div class="kpi-card">
+            <div class="kpi-card-top">
+              <span class="kpi-label">당일 실현손익</span>
+              <span class="kpi-mini-tag tabular" id="kpiClosedCountTag">청산 0건</span>
+            </div>
+            <strong class="kpi-val tabular val-flat" id="kpiRealizedPl">0원</strong>
+            <div class="kpi-sub-row tabular">
+              <span id="kpiRealizedRate" class="val-flat">0.00%</span>
+            </div>
+            <span class="kpi-footnote tabular" id="kpiRealizedSub">오늘 종료 종목 누적 실현손익</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- [2단-A] 보유 종목 현황 (보유 0종목 시 얇은 1줄, 1종목 이상 시 표 자동 펼침) -->
+      <!-- 연습 모드 가상 보유 현황 -->
+      <section class="panel-card holdings-panel compact-empty hidden" id="virtualAccountCard">
+        <div class="section-header holdings-header">
+          <div class="section-title-group">
+            <h2 class="section-title">보유 현황</h2>
+            <span class="badge badge-info">연습 모드</span>
+            <span class="holdings-count-chip tabular"><strong id="vHoldingsCountText">0</strong>종목</span>
+            <span class="holdings-empty-inline" id="vHoldingsEmptyLine">현재 보유 중인 종목이 없습니다.</span>
+            <span class="section-meta hidden" id="virtualAccountMeta">실시간 WebSocket 연동</span>
+          </div>
+          <div class="holdings-inline-metrics tabular hidden" id="vHoldingsSummaryInline">
+            <span>매입 <strong id="vAccTotalBuy">0원</strong></span>
+            <span>평가 <strong id="vAccTotalEval">0원</strong></span>
+            <span>평가손익 <strong id="vAccTotalPl">0원</strong> (<span id="vAccTotalReturn">0.00%</span>)</span>
+            <span>당일 실현 <strong id="vAccRealizedPl">0원</strong></span>
+            <span class="hidden" id="vAccHoldCountSub"></span>
+            <span class="hidden" id="vAccTotalAssetsSub"></span>
+            <span class="hidden" id="vAccRealizedSub"></span>
+          </div>
+        </div>
+
+        <div class="table-wrap hidden" id="vHoldingsTableWrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="align-left">종목명(코드)</th>
+                <th>보유수량</th>
+                <th>평균단가</th>
+                <th>현재가</th>
+                <th>평가금액</th>
+                <th>평가손익(원)</th>
+                <th>수익률(%)</th>
+                <th class="align-center">단계</th>
+              </tr>
+            </thead>
+            <tbody id="virtualHoldingsTableBody">
+              <tr><td colspan="8" class="empty-cell">현재 가상 보유 중인 종목이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 실전계좌 보유 현황 -->
+      <section class="panel-card holdings-panel compact-empty" id="realAccountCard">
+        <div class="section-header holdings-header">
+          <div class="section-title-group">
+            <h2 class="section-title">보유 현황</h2>
+            <span class="badge badge-up">실전계좌</span>
+            <span class="holdings-count-chip tabular"><strong id="holdingsCountText">0</strong>종목</span>
+            <span class="holdings-empty-inline" id="rHoldingsEmptyLine">현재 보유 중인 종목이 없습니다.</span>
+            <span class="section-meta" id="accountMeta">갱신 --:--:--</span>
+          </div>
+          <div class="section-actions">
+            <div class="holdings-inline-metrics tabular hidden" id="rHoldingsSummaryInline">
+              <span>총자산 <strong id="accTotalAssets">-</strong></span>
+              <span>예수금 <strong id="accDeposit">-</strong></span>
+              <span>매입 <strong id="accTotalBuy">-</strong></span>
+              <span>손익 <strong id="accTotalPl">-</strong> (<span id="accTotalReturn">0.00%</span>)</span>
+              <span class="hidden" id="accTotalAssetsSub"></span>
+              <span class="hidden" id="accDepositSub"></span>
+              <span class="hidden" id="accTotalEvalSub"></span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-xs" id="refreshAccountBtn">↻ 계좌 새로고침</button>
+          </div>
+        </div>
+
+        <div class="account-error-banner hidden" id="accountErrorBanner"></div>
+
+        <div class="table-wrap hidden" id="rHoldingsTableWrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="align-left">종목명(코드)</th>
+                <th>보유수량</th>
+                <th>평균단가</th>
+                <th>현재가</th>
+                <th>평가금액</th>
+                <th>평가손익(원)</th>
+                <th>수익률(%)</th>
+              </tr>
+            </thead>
+            <tbody id="holdingsTableBody">
+              <tr><td colspan="7" class="empty-cell">실전계좌 정보를 불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- [2단-B] 관심 종목 관리 (메인 작업 영역) -->
+      <section class="panel-card watchlist-card">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">관심 종목 관리</h2>
+            <div class="segmented-group zone-tabs" id="wlZoneTabGroup" role="tablist" aria-label="전략별 관심 종목 탭">
+              <button type="button" class="seg-btn active" data-wl-zone="J" role="tab" aria-selected="true">
+                J존 <span class="zone-count-pill tabular" id="wlTabJCount">0</span>
+              </button>
+              <button type="button" class="seg-btn" data-wl-zone="N" role="tab" aria-selected="false">
+                N존 <span class="zone-count-pill nzone tabular" id="wlTabNCount">0</span>
+              </button>
+            </div>
+            <span class="exchange-pill krx" id="watchlistExchangeBadge">KRX</span>
+            <span class="section-meta" id="watchlistMeta">갱신 --:--:-- · 총 <strong id="watchlistCount">0</strong>종목</span>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="toggleAddStockBarBtn" aria-expanded="false">+ 종목 추가</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshWatchlistBtn" title="최신 현재가·당일 고가·기준고점 즉시 갱신">↻ 새로고침</button>
+          </div>
+        </div>
+
+        <!-- 인라인 종목 추가 입력 바 ([+ 종목 추가] 클릭 시 부드럽게 열림) -->
+        <form class="add-stock-bar hidden" id="addWatchlistForm">
+          <div class="input-group grow">
+            <label class="sr-only" for="addStockQuery">종목명 또는 종목코드</label>
+            <input
+              type="text"
+              id="addStockQuery"
+              class="text-input"
+              placeholder="종목명 또는 6자리 종목코드 입력 (예: 삼성전자, 005930)"
+              autocomplete="off"
+              required
+            />
+          </div>
+          <div class="input-group">
+            <label class="inline-label" for="addConfirmedDate">확정일</label>
+            <input type="date" id="addConfirmedDate" class="date-input" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm" id="addStockBtn">+ J존 추가</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="cancelAddStockBtn">닫기</button>
+        </form>
+        <div class="inline-feedback hidden" id="watchlistFeedback" role="status"></div>
+
+        <!-- J존 관심 종목 표 -->
+        <div class="table-wrap" id="jzoneWatchlistWrap">
+          <table class="data-table watchlist-table">
+            <thead>
+              <tr>
+                <th class="align-left">종목명(코드)</th>
+                <th class="align-left">감시상태</th>
+                <th>현재가 (등락률)</th>
+                <th>기준고점</th>
+                <th>J1 (-9%)</th>
+                <th>J2 (-11%)</th>
+                <th>J3 (-13% 손절)</th>
+                <th>보유 / 평가·실현손익</th>
+                <th class="align-center">단계</th>
+                <th class="align-center">관리</th>
+              </tr>
+            </thead>
+            <tbody id="watchlistTableBody">
+              <tr><td colspan="10" class="empty-cell">관심 종목을 불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- N존 관심 종목 표 -->
+        <div class="table-wrap hidden" id="nzoneWatchlistWrap">
+          <table class="data-table watchlist-table">
+            <thead>
+              <tr>
+                <th class="align-left">종목명(코드)</th>
+                <th class="align-left">감시상태</th>
+                <th>현재가 (등락률)</th>
+                <th title="포착일 장 마감 기준 1회 확정·고정">기준고점(고정)</th>
+                <th>N1 (-3%)</th>
+                <th>N2 (-6%)</th>
+                <th>N3 (-9%)</th>
+                <th>N4 (-12% 손절)</th>
+                <th>보유 / 평가·실현손익</th>
+                <th class="align-center">단계</th>
+                <th class="align-center">관리</th>
+              </tr>
+            </thead>
+            <tbody id="nzoneWatchlistTableBody">
+              <tr><td colspan="11" class="empty-cell">등록된 N존 관심 종목이 없습니다. [+ 종목 추가] 또는 하단 N존 스캐너에서 추가해 주세요.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- [3단-A] 자동 스캐너 (기본 접힘 아코디언) -->
+      <section class="panel-card scanner-accordion" id="scannerCard">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">자동 스캐너</h2>
+            <div class="segmented-group zone-tabs" id="scannerZoneTabGroup" role="tablist" aria-label="스캐너 전략 선택">
+              <button type="button" class="seg-btn active" data-scanner-zone="J" role="tab" aria-selected="true">J존 스캐너</button>
+              <button type="button" class="seg-btn" data-scanner-zone="N" role="tab" aria-selected="false">N존 스캐너</button>
+            </div>
+            <span class="scanner-slot-pill tabular" id="scannerSlotPill">슬롯 - / -</span>
+            <span class="section-meta scanner-dual-meta tabular" id="scannerMeta">
+              <span class="scan-ts-chip jzone" id="jzoneLastScanMeta">최근 J존 스캔: <strong id="jzoneLastScanTime">아직 실행 전</strong></span>
+              <span class="scan-ts-sep" aria-hidden="true">·</span>
+              <span class="scan-ts-chip nzone" id="nzoneLastScanMeta">최근 N존 스캔: <strong id="nzoneLastScanTime">아직 실행 전</strong></span>
+            </span>
+          </div>
+
+          <div class="scanner-header-actions" id="jzoneScannerHeaderActions">
+            <label class="auto-scan-toggle" title="장 마감 후 지정 시각에 1회 자동 스캔 및 등록">
+              <input type="checkbox" id="scanAutoEnabled" checked />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <span class="toggle-label">자동(<span id="scanAutoTimeLabel">15:35</span>) <strong class="mode-tag on" id="scanAutoTag">ON</strong></span>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="runScanBtn">🔍 지금 스캔</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="toggleScannerBodyBtn">설정 펼치기 ▾</button>
+          </div>
+
+          <div class="scanner-header-actions hidden" id="nzoneScannerHeaderActions">
+            <label class="auto-scan-toggle" title="장 마감 후 지정 시각에 1회 N존 자동 스캔 및 등록">
+              <input type="checkbox" id="nScanAutoEnabled" checked />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <span class="toggle-label">자동(<span id="nScanAutoTimeLabel">15:35</span>) <strong class="mode-tag on" id="nScanAutoTag">ON</strong></span>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="runNzoneScanBtn">🔍 지금 스캔</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="toggleNzoneScannerBodyBtn">설정 펼치기 ▾</button>
+          </div>
+        </div>
+
+        <div id="scannerBody" class="hidden">
+          <!-- J존 스캐너 상세 -->
+          <div id="jzoneScannerPane">
+            <form class="scanner-form" id="scannerConfigForm">
+              <div class="scanner-field">
+                <label class="scanner-label" for="scanMinCap">시총 (조 이상)</label>
+                <input type="number" id="scanMinCap" class="scanner-input tabular" min="0" step="0.1" value="1.0" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="scanMinChange">최소 등락률 (%, 양봉)</label>
+                <input type="number" id="scanMinChange" class="scanner-input tabular" min="0" step="0.5" value="5.0" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="scanMinAmount">최소 거래대금 (억 · 15:30 확정)</label>
+                <input type="number" id="scanMinAmount" class="scanner-input tabular" min="0" step="100" value="1500" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="scanMaxStocks">최대 종목 수</label>
+                <input type="number" id="scanMaxStocks" class="scanner-input tabular" min="1" max="30" step="1" value="5" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="scanAutoTime">자동 스캔 시각</label>
+                <input type="time" id="scanAutoTime" class="scanner-input tabular" value="15:35" required />
+              </div>
+              <label class="scanner-check" for="scanRequireAboveMa20">
+                <input type="checkbox" id="scanRequireAboveMa20" checked />
+                <span>일봉 20선 위만 필터링</span>
+              </label>
+              <label class="scanner-check" for="scanRequire20d">
+                <input type="checkbox" id="scanRequire20d" />
+                <span>20봉 신고가만 필터링(선택)</span>
+              </label>
+              <button type="submit" class="btn btn-secondary btn-sm" id="saveScannerConfigBtn">설정 저장</button>
+            </form>
+
+            <div class="inline-feedback hidden" id="scannerFeedback" role="status"></div>
+
+            <div class="scanner-preview-bar" id="scannerPreviewBar">
+              <span class="scanner-preview-summary" id="scannerSummaryText">
+                [🔍 지금 스캔] 클릭 시 코스피·코스닥 KRX+NXT 통합 거래대금(장중 시간 비례 자동 적용)으로 포착합니다.
+              </span>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="addAllScannedBtn">+ 조건 충족 일괄 추가</button>
+            </div>
+
+            <div class="table-wrap hidden" id="scannerResultsWrap">
+              <table class="data-table scanner-table">
+                <thead>
+                  <tr>
+                    <th class="align-left">종목명(코드)</th>
+                    <th>시가총액</th>
+                    <th>현재가 / 등락률</th>
+                    <th>거래대금</th>
+                    <th class="align-center">양봉 · 20선 · 20봉 신고종가</th>
+                    <th>당일고가 (J1 / J2 / J3)</th>
+                    <th class="align-center">관심종목 등록</th>
+                  </tr>
+                </thead>
+                <tbody id="scannerResultsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- N존 스캐너 상세 -->
+          <div id="nzoneScannerPane" class="hidden">
+            <form class="scanner-form" id="nzoneScannerConfigForm">
+              <div class="scanner-field">
+                <label class="scanner-label" for="nScanMinCapEok">최소 시총 (억 이상)</label>
+                <input type="number" id="nScanMinCapEok" class="scanner-input tabular" min="0" step="100" value="1500" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="nScanMinChange">최소 등락률 (%, 양봉)</label>
+                <input type="number" id="nScanMinChange" class="scanner-input tabular" min="0" step="0.5" value="15.0" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="nScanMinAmount">최소 거래대금 (억 · 15:30 확정)</label>
+                <input type="number" id="nScanMinAmount" class="scanner-input tabular" min="0" step="100" value="1000" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="nScanMaxStocks">최대 N존 종목 수</label>
+                <input type="number" id="nScanMaxStocks" class="scanner-input tabular" min="1" max="30" step="1" value="5" required />
+              </div>
+              <div class="scanner-field">
+                <label class="scanner-label" for="nScanAutoTime">자동 스캔 시각</label>
+                <input type="time" id="nScanAutoTime" class="scanner-input tabular" value="15:35" required />
+              </div>
+              <label class="scanner-check" for="nScanRequireAboveMa20">
+                <input type="checkbox" id="nScanRequireAboveMa20" checked />
+                <span>일봉 20선 위만 필터링</span>
+              </label>
+              <button type="submit" class="btn btn-secondary btn-sm" id="saveNzoneScannerConfigBtn">설정 저장</button>
+            </form>
+
+            <div class="inline-feedback hidden" id="nzoneScannerFeedback" role="status"></div>
+
+            <div class="scanner-preview-bar">
+              <span class="scanner-preview-summary" id="nzoneScannerSummaryText">
+                [🔍 지금 스캔] 시총 1,500억↑ · 등락률 +15%↑(양봉) · 통합 거래대금 1,000억↑ · 20선 위 조건으로 포착합니다.
+              </span>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="addAllNzoneScannedBtn">+ N존 일괄 추가</button>
+            </div>
+
+            <div class="table-wrap hidden" id="nzoneScannerResultsWrap">
+              <table class="data-table scanner-table">
+                <thead>
+                  <tr>
+                    <th class="align-left">종목명(코드)</th>
+                    <th>시가총액</th>
+                    <th>현재가 / 등락률</th>
+                    <th>거래대금</th>
+                    <th class="align-center">양봉 · 20선</th>
+                    <th>고정고가 (N1 / N2 / N3 / N4)</th>
+                    <th class="align-center">N존 등록</th>
+                  </tr>
+                </thead>
+                <tbody id="nzoneScannerResultsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- [3단-B] 하단 성과 / 로그 2탭 통합 카드 -->
+      <section class="panel-card bottom-insight-card" id="bottomInsightCard">
+        <div class="section-header">
+          <div class="section-title-group">
+            <div class="segmented-group bottom-tabs" id="bottomTabGroup" role="tablist" aria-label="성과 및 로그 전환">
+              <button type="button" class="seg-btn active" id="bottomTabPnlBtn" data-bottom-tab="pnl" role="tab" aria-selected="true">
+                📈 일별 수익률
+              </button>
+              <button type="button" class="seg-btn" id="bottomTabLogBtn" data-bottom-tab="log" role="tab" aria-selected="false">
+                📋 실시간 로그
+              </button>
+            </div>
+            <span class="section-meta" id="pnlMeta">fzone_daily_pnl.json 자동 누적</span>
+            <span class="section-meta hidden" id="logMeta">fzone_log.txt 최근 100줄 · 3초 자동 갱신</span>
+          </div>
+
+          <!-- 일별 수익률 툴바 -->
+          <div class="pnl-toolbar" id="bottomPnlToolbar">
+            <div class="segmented-group" id="pnlModeGroup" role="group" aria-label="그래프 보기 모드">
+              <button type="button" class="seg-btn active" data-pnl-mode="both">일별+누적</button>
+              <button type="button" class="seg-btn" data-pnl-mode="daily">일별</button>
+              <button type="button" class="seg-btn" data-pnl-mode="cum">누적</button>
+            </div>
+            <div class="segmented-group" id="pnlRangeGroup" role="group" aria-label="조회 기간 필터">
+              <button type="button" class="seg-btn" data-pnl-range="1w">1주</button>
+              <button type="button" class="seg-btn active" data-pnl-range="1m">1개월</button>
+              <button type="button" class="seg-btn" data-pnl-range="all">전체</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshPnlBtn" title="일별 수익률 그래프 재동기화">↻</button>
+            <button type="button" class="hidden" id="toggleLogBtn" aria-hidden="true"></button>
+          </div>
+
+          <!-- 실시간 로그 툴바 -->
+          <div class="section-actions hidden" id="bottomLogToolbar">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="autoScrollLog" checked />
+              <span>자동 스크롤</span>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshLogBtn">↻ 새로고침</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="clearLogBtn">로그 지우기</button>
+            <button type="button" class="hidden" id="hideLogBtn" aria-hidden="true"></button>
+          </div>
+        </div>
+
+        <!-- 일별 수익률 탭 내용 -->
+        <div id="dailyPnlCard">
+          <div class="pnl-badges">
+            <div class="pnl-badge-card">
+              <span class="pnl-badge-label">누적 수익률</span>
+              <strong class="pnl-badge-val tabular" id="pnlCumReturn">-</strong>
+            </div>
+            <div class="pnl-badge-card">
+              <span class="pnl-badge-label">당일 수익률 / 손익</span>
+              <strong class="pnl-badge-val tabular" id="pnlTodayReturn">-</strong>
+              <span class="pnl-badge-sub tabular" id="pnlTodayAmt">-</span>
+            </div>
+            <div class="pnl-badge-card">
+              <span class="pnl-badge-label">수익일 / 손실일</span>
+              <strong class="pnl-badge-val tabular" id="pnlWinLoss">-</strong>
+              <span class="pnl-badge-sub tabular" id="pnlWinRate">승률 0.0%</span>
+            </div>
+            <div class="pnl-badge-card">
+              <span class="pnl-badge-label">총 평가자산</span>
+              <strong class="pnl-badge-val tabular" id="pnlTodayAssets">-</strong>
+              <span class="pnl-badge-sub tabular" id="pnlInitialCap">기준원금 -</span>
+            </div>
+          </div>
+
+          <div class="pnl-notice hidden" id="pnlNotice"></div>
+
+          <div class="pnl-chart-wrap" id="pnlChartWrap">
+            <canvas id="dailyPnlChart" aria-label="일별 및 누적 수익률 그래프"></canvas>
+            <div class="pnl-chart-empty hidden" id="pnlChartEmpty">일별 수익률 데이터를 불러오는 중...</div>
+          </div>
+        </div>
+
+        <!-- 실시간 로그 탭 내용 -->
+        <div class="hidden" id="logPanelCard">
+          <div class="log-viewer" id="logViewer" aria-live="polite">로그를 불러오는 중...</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== 탭 2: 매매 달력 ==================== -->
+    <div id="panelCalendar" class="tab-panel hidden">
+      <section class="panel-card">
+        <div class="calendar-toolbar">
+          <div class="calendar-nav">
+            <button type="button" class="btn btn-secondary btn-sm" id="calPrevBtn">◀ 이전 달</button>
+            <h2 class="calendar-month-title" id="calMonthTitle">2026년 12월</h2>
+            <button type="button" class="btn btn-secondary btn-sm" id="calNextBtn">다음 달 ▶</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="calTodayBtn">오늘</button>
+          </div>
+          <div class="calendar-right">
+            <span class="section-meta" id="calSourceMeta">실전계좌 실현손익 + 봇 매매이력</span>
+            <button type="button" class="btn btn-primary btn-sm" id="calRefreshBtn">↻ 내역 새로고침</button>
+          </div>
+        </div>
+
+        <div class="account-error-banner hidden" id="calErrorBanner"></div>
+
+        <div class="summary-cards-4">
+          <div class="summary-card">
+            <span class="summary-label">월 총 실현손익</span>
+            <strong class="summary-value tabular" id="calSumPl">-</strong>
+            <span class="summary-sub tabular" id="calSumFee">제비용(수수료·세금) -</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">월 누적 / 일평균 수익률</span>
+            <strong class="summary-value tabular" id="calSumReturn">-</strong>
+            <span class="summary-sub tabular" id="calAvgReturn">일평균 0.00%</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">수익일 / 손실일 (승률)</span>
+            <strong class="summary-value tabular" id="calWinLoss">-</strong>
+            <span class="summary-sub tabular" id="calWinRate">승률 0.0%</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">총 매매 건수</span>
+            <strong class="summary-value tabular" id="calTotalTrades">-</strong>
+            <span class="summary-sub tabular" id="calBuySellAmt">매수 - / 매도 -</span>
+          </div>
+        </div>
+
+        <div class="calendar-weekdays">
+          <div class="weekday sun">일</div>
+          <div class="weekday">월</div>
+          <div class="weekday">화</div>
+          <div class="weekday">수</div>
+          <div class="weekday">목</div>
+          <div class="weekday">금</div>
+          <div class="weekday sat">토</div>
+        </div>
+        <div class="calendar-grid" id="calendarGrid"></div>
+      </section>
+    </div>
+
+    <!-- ==================== 탭 3: 📊 잔나비마켓 ==================== -->
+    <div id="panelDashboard" class="tab-panel hidden">
+      <!-- 잔나비마켓 상단 1줄 통합 헤더 (좌: 서브 탭 3개 / 중: 통합 검색창 / 우: 실시간 상태) -->
+      <div class="md-header-bar">
+        <div class="md-header-left">
+          <div class="md-subtab-group" id="mdSubtabGroup" role="tablist" aria-label="잔나비마켓 서브 메뉴">
+            <button type="button" class="md-subtab-btn active" id="mdSubtabSectorsBtn" data-md-subtab="sectors" role="tab" aria-selected="true">
+              📊 섹터 대시보드
+            </button>
+            <button type="button" class="md-subtab-btn" id="mdSubtabRankingsBtn" data-md-subtab="rankings" role="tab" aria-selected="false">
+              🏆 실시간 순위
+            </button>
+            <button type="button" class="md-subtab-btn" id="mdSubtabOverviewBtn" data-md-subtab="overview" role="tab" aria-selected="false">
+              📈 시장 종합
+            </button>
+          </div>
+        </div>
+
+        <!-- 종목명·종목코드·섹터명 통합 검색창 -->
+        <div class="md-global-search-wrap" id="mdGlobalSearchWrap">
+          <input
+            type="text"
+            id="mdGlobalSearchInput"
+            class="md-global-search-input"
+            placeholder="🔍 종목명, 코드, 섹터명 검색..."
+            autocomplete="off"
+            aria-label="종목명, 종목코드, 섹터명 통합 검색"
+            aria-autocomplete="list"
+            aria-controls="mdSearchDropdown"
+          />
+          <button
+            type="button"
+            id="mdGlobalSearchClearBtn"
+            class="md-global-search-clear hidden"
+            aria-label="검색어 초기화"
+            title="초기화 (ESC)"
+          >✕</button>
+          <div class="md-search-dropdown hidden" id="mdSearchDropdown" role="listbox"></div>
+        </div>
+
+        <div class="md-brand-row">
+          <span class="md-live-dot" id="mdLiveDot"></span>
+          <span class="md-ws-pill idle" id="mdWsBadge">⚪ 실시간 준비</span>
+          <span class="md-pill" title="거래대금은 KRX + NXT(프리·정규·애프터마켓) 통합 합산 기준">KRX+NXT 통합</span>
+        </div>
+      </div>
+
+      <!-- 서브 탭 1: 📊 섹터 대시보드 -->
+      <div id="mdSubpanelSectors" class="md-subpanel">
+        <div class="md-toolbar">
+          <div class="md-toolbar-left">
+            <div class="md-segmented" role="group" aria-label="정렬 기준">
+              <button type="button" class="md-seg-btn active" id="mdSortChangeBtn">상승률순</button>
+              <button type="button" class="md-seg-btn" id="mdSortAmountBtn" title="KRX+NXT 통합 거래대금 기준 정렬">거래대금순</button>
+            </div>
+
+            <div class="md-filter-wrap" id="mdMinAmountWrap" title="최소 거래대금 필터 (KRX+NXT 통합 기준)">
+              <select class="md-filter-select" id="mdMinAmountSelect" aria-label="최소 거래대금 필터">
+                <option value="0">거래대금 전체</option>
+                <option value="100">100억 이상</option>
+                <option value="300">300억 이상</option>
+                <option value="500">500억 이상</option>
+                <option value="1000">1,000억 이상</option>
+              </select>
+            </div>
+
+            <div class="md-segmented" id="mdLimitGroup" role="group" aria-label="표시 섹터 수">
+              <button type="button" class="md-seg-btn" data-md-limit="4">4개</button>
+              <button type="button" class="md-seg-btn" data-md-limit="6">6개</button>
+              <button type="button" class="md-seg-btn" data-md-limit="8">8개</button>
+              <button type="button" class="md-seg-btn active" data-md-limit="0">전체</button>
+            </div>
+          </div>
+
+          <div class="md-toolbar-right">
+            <span class="md-status-meta tabular">갱신 <strong id="mdUpdatedTime">--:--:--</strong></span>
+            <button type="button" class="md-btn md-refresh-btn" id="mdRefreshBtn">
+              <span class="md-refresh-icon">↻</span>
+              <span>새로고침</span>
+            </button>
+
+            <!-- [⋯ 마켓 관리] 드롭다운 메뉴 -->
+            <div class="md-manage-wrap" id="mdManageWrap">
+              <button type="button" class="md-btn md-manage-trigger" id="mdManageMenuBtn" aria-expanded="false" aria-haspopup="menu">
+                ⋯ 마켓 관리 ▾
+              </button>
+              <div class="md-manage-menu hidden" id="mdManageMenuPopover" role="menu">
+                <button type="button" class="md-menu-item primary" id="mdOpenCreateSectorBtn" role="menuitem">
+                  <span>+ 내 섹터 추가</span>
+                </button>
+                <button type="button" class="md-menu-item" id="mdOpenKiwoomPickerBtn" role="menuitem">
+                  <span>+ 키움 테마에서 불러오기</span>
+                </button>
+                <button type="button" class="md-menu-item" id="mdMenuIpoCheckBtn" role="menuitem">
+                  <span>🆕 당일 신규상장주 체크</span>
+                </button>
+                <div class="md-menu-divider"></div>
+                <button type="button" class="md-menu-item md-btn-lock locked" id="mdLockSectorsBtn" role="menuitem">
+                  <span id="mdLockSectorsText">내 섹터 고정 ON</span>
+                </button>
+                <button type="button" class="md-menu-item" id="mdHiddenSectorsBtn" role="menuitem">
+                  <span>숨긴 섹터 복원</span>
+                  <span class="md-hidden-badge tabular" id="mdHiddenCountBadge">0</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="md-notice hidden" id="mdNotice" role="status"></div>
+        <div class="md-card-grid" id="mdCardGrid"></div>
+      </div>
+
+      <!-- 서브 탭 2: 🏆 실시간 순위 -->
+      <div id="mdSubpanelRankings" class="md-subpanel hidden">
+        <div class="md-toolbar">
+          <div class="md-toolbar-left">
+            <div class="md-segmented" id="rkTabGroup" role="group" aria-label="순위 기준">
+              <button type="button" class="md-seg-btn active" data-rk-tab="amount">거래대금</button>
+              <button type="button" class="md-seg-btn" data-rk-tab="rise">상승률</button>
+              <button type="button" class="md-seg-btn" data-rk-tab="fall">하락률</button>
+            </div>
+
+            <div class="md-segmented" id="rkMarketGroup" role="group" aria-label="시장 필터">
+              <button type="button" class="md-seg-btn active" data-rk-market="all">전체</button>
+              <button type="button" class="md-seg-btn" data-rk-market="kospi">코스피</button>
+              <button type="button" class="md-seg-btn" data-rk-market="kosdaq">코스닥</button>
+            </div>
+
+            <div class="rk-search-wrap">
+              <input type="text" id="rkSearchInput" class="rk-search-input" placeholder="종목명 / 코드 필터..." autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="md-toolbar-right">
+            <span class="md-status-meta tabular">상위 <strong id="rkCountText">0</strong>종목 · 갱신 <strong id="rkUpdatedTime">--:--:--</strong></span>
+            <button type="button" class="md-btn md-refresh-btn" id="rkRefreshBtn">
+              <span class="md-refresh-icon">↻</span>
+              <span>새로고침</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="md-notice hidden" id="rkNotice" role="status"></div>
+
+        <div class="rk-table-card">
+          <div class="rk-table-wrap">
+            <table class="rk-table">
+              <thead>
+                <tr>
+                  <th class="align-left">종목명</th>
+                  <th>시총(천억)</th>
+                  <th>현재가 / 등락률</th>
+                  <th>전일종가 / 전일등락률</th>
+                  <th title="위: NXT 거래대금(억원) · 아래: KRX+NXT 통합 누적 거래대금(억원)">Pre(억) / 누적(억)</th>
+                  <th class="align-center">일봉</th>
+                  <th class="align-center">관리</th>
+                </tr>
+              </thead>
+              <tbody id="rkTableBody">
+                <tr>
+                  <td colspan="7" class="rk-empty-cell">실시간 순위 데이터를 불러오는 중입니다...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 서브 탭 3: 📈 시장 종합 -->
+      <div id="mdSubpanelOverview" class="md-subpanel hidden">
+        <div class="md-toolbar mo-top-toolbar">
+          <div class="md-toolbar-left">
+            <span class="mo-section-badge">📈 국내·해외 시장 종합</span>
+            <span class="md-status-meta">국내 지수·수급·차트(키움 API) · 선물 수급·해외 지수(공개 시세 15초 캐시)</span>
+          </div>
+          <div class="md-toolbar-right">
+            <span class="md-status-meta tabular">갱신 <strong id="moUpdatedTime">--:--:--</strong></span>
+            <button type="button" class="md-btn md-refresh-btn" id="moRefreshBtn">
+              <span class="md-refresh-icon">↻</span>
+              <span>새로고침</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mo-summary-grid">
+          <div class="mo-card">
+            <div class="mo-card-header">
+              <h3 class="mo-card-title">투자자별 매매동향</h3>
+              <span class="mo-unit-tag">단위: 억원</span>
+            </div>
+            <table class="mo-mini-table">
+              <thead>
+                <tr>
+                  <th class="align-left">투자자</th>
+                  <th>코스피</th>
+                  <th>코스닥</th>
+                  <th>선물</th>
+                </tr>
+              </thead>
+              <tbody id="moInvestorTableBody">
+                <tr><td class="align-left">개인</td><td>-</td><td>-</td><td>-</td></tr>
+                <tr><td class="align-left">외국인</td><td>-</td><td>-</td><td>-</td></tr>
+                <tr><td class="align-left">기관</td><td>-</td><td>-</td><td>-</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="mo-card">
+            <div class="mo-card-header">
+              <h3 class="mo-card-title">국내 지수</h3>
+              <span class="mo-unit-tag">KRX 기준</span>
+            </div>
+            <table class="mo-mini-table">
+              <thead>
+                <tr>
+                  <th class="align-left">구분</th>
+                  <th>지수</th>
+                  <th>등락</th>
+                  <th>등락률</th>
+                  <th>거래대금</th>
+                </tr>
+              </thead>
+              <tbody id="moDomesticTableBody">
+                <tr><td class="align-left">코스피</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+                <tr><td class="align-left">코스닥</td><td>-</td><td>-</td><td>-</td><td>-</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="mo-card mo-overseas-card">
+            <div class="mo-card-header">
+              <h3 class="mo-card-title">해외 지수 · 선물</h3>
+              <span class="mo-unit-tag">미국 주요 지표</span>
+            </div>
+            <div class="mo-overseas-grid" id="moOverseasGrid">
+              <div class="mo-overseas-tile"><span class="mo-ov-name">다우</span><strong class="mo-ov-rate val-flat">-</strong><span class="mo-ov-price">-</span></div>
+              <div class="mo-overseas-tile"><span class="mo-ov-name">나스닥종합</span><strong class="mo-ov-rate val-flat">-</strong><span class="mo-ov-price">-</span></div>
+              <div class="mo-overseas-tile"><span class="mo-ov-name">S&amp;P500</span><strong class="mo-ov-rate val-flat">-</strong><span class="mo-ov-price">-</span></div>
+              <div class="mo-overseas-tile"><span class="mo-ov-name">나스닥100선물</span><strong class="mo-ov-rate val-flat">-</strong><span class="mo-ov-price">-</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mo-card mo-chart-card">
+          <div class="mo-chart-header">
+            <div class="mo-chart-left">
+              <div class="md-segmented" id="moIndexGroup" role="group" aria-label="지수 선택">
+                <button type="button" class="md-seg-btn active" data-mo-index="kospi">코스피</button>
+                <button type="button" class="md-seg-btn" data-mo-index="kosdaq">코스닥</button>
+              </div>
+              <div class="mo-chart-quote tabular" id="moChartQuote">
+                <strong class="mo-cq-price" id="moChartPrice">-</strong>
+                <span class="mo-cq-diff val-flat" id="moChartDiff">-</span>
+                <span class="mo-cq-rate val-flat" id="moChartRate">-</span>
+              </div>
+            </div>
+
+            <div class="mo-chart-controls">
+              <div class="mo-period-bar" id="moPeriodGroup" role="group" aria-label="봉 주기">
+                <select class="md-filter-select mo-min-select active" id="moMinPeriodSelect" aria-label="분봉 선택">
+                  <option value="5m">5분</option>
+                  <option value="15m" selected>15분</option>
+                  <option value="30m">30분</option>
+                </select>
+                <button type="button" class="md-seg-btn" data-mo-period="day">일</button>
+                <button type="button" class="md-seg-btn" data-mo-period="week">주</button>
+                <button type="button" class="md-seg-btn" data-mo-period="month">월</button>
+              </div>
+
+              <div class="mo-ma-group" id="moMaGroup" aria-label="이동평균선">
+                <label class="mo-ma-check"><input type="checkbox" data-ma="5" checked /><span class="mo-ma-dot" style="background:#facc15"></span>5</label>
+                <label class="mo-ma-check"><input type="checkbox" data-ma="10" checked /><span class="mo-ma-dot" style="background:#f472b6"></span>10</label>
+                <label class="mo-ma-check"><input type="checkbox" data-ma="20" checked /><span class="mo-ma-dot" style="background:#22c55e"></span>20</label>
+                <label class="mo-ma-check"><input type="checkbox" data-ma="60" checked /><span class="mo-ma-dot" style="background:#a855f7"></span>60</label>
+                <label class="mo-ma-check"><input type="checkbox" data-ma="120" /><span class="mo-ma-dot" style="background:#94a3b8"></span>120</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="mo-chart-stage">
+            <div class="mo-chart-legend tabular" id="moChartLegend">차트 데이터를 불러오는 중...</div>
+            <div class="mo-chart-container" id="moChartContainer"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 마켓 대시보드: 섹터 전체 구성 종목 모달 -->
+  <div class="md-modal-backdrop hidden" id="mdSectorModal" role="dialog" aria-modal="true">
+    <div class="md-modal-panel">
+      <div class="md-modal-header">
+        <div class="md-modal-title-wrap">
+          <div class="md-modal-title-row">
+            <h3 class="md-modal-title" id="mdModalTitle">섹터명</h3>
+            <span class="md-pill" id="mdModalCount">0종목</span>
+            <span class="md-pill md-pill-custom hidden" id="mdModalCustomPill">커스텀 섹터</span>
+            <span class="hidden" id="mdModalOrigWrap" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#697588;">
+              <span id="mdModalOrigName"></span>
+              <button type="button" class="md-rename-btn reset" id="mdModalResetNameBtn">원본 복원</button>
+            </span>
+          </div>
+          <div class="md-modal-summary tabular" id="mdModalSummary"></div>
+        </div>
+        <div class="md-modal-header-actions">
+          <button type="button" class="btn btn-danger-outline btn-sm hidden" id="mdDeleteCustomSectorBtn">섹터 삭제</button>
+          <button type="button" class="modal-close" id="mdModalCloseBtn" aria-label="닫기">✕</button>
+        </div>
+      </div>
+      <div class="md-modal-add-bar">
+        <form class="md-inline-form" id="mdAddStockForm">
+          <input type="text" class="md-text-input" id="mdAddStockInput" placeholder="종목명 또는 6자리 종목코드 입력 (예: 삼성전자, 005930)" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm" id="mdAddStockSubmitBtn">+ 종목 추가</button>
+        </form>
+        <div class="inline-feedback hidden" id="mdAddStockFeedback"></div>
+      </div>
+      <div class="md-modal-body">
+        <table class="md-modal-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-name">종목명</th>
+              <th>현재가</th>
+              <th>등락률</th>
+              <th title="KRX + NXT 통합 합산 거래대금">거래대금(통합)</th>
+              <th class="col-jzone">J존</th>
+              <th class="col-action">삭제</th>
+            </tr>
+          </thead>
+          <tbody id="mdModalTableBody"></tbody>
+        </table>
+      </div>
+      <div class="md-excluded-footer hidden" id="mdModalExcludedFooter">
+        <div style="font-size:12px;font-weight:700;color:#9aa5b6;">제외한 종목 (<span id="mdModalExcludedCount">0</span>) — 클릭하여 복원</div>
+        <div class="md-excluded-chips" id="mdModalExcludedList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 마켓 대시보드: 숨긴 섹터 관리 모달 -->
+  <div class="md-modal-backdrop hidden" id="mdHiddenModal" role="dialog" aria-modal="true">
+    <div class="md-modal-panel md-modal-sm">
+      <div class="md-modal-header">
+        <h3 class="md-modal-title">숨긴 섹터 관리</h3>
+        <div class="md-modal-header-actions">
+          <button type="button" class="md-btn md-btn-primary" id="mdRestoreAllBtn">모두 복원</button>
+          <button type="button" class="modal-close" id="mdHiddenModalCloseBtn" aria-label="닫기">✕</button>
+        </div>
+      </div>
+      <div class="md-modal-body md-modal-body-pad">
+        <div class="md-list-stack" id="mdHiddenList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 마켓 대시보드: 내 섹터 추가 모달 -->
+  <div class="md-modal-backdrop hidden" id="mdCreateSectorModal" role="dialog" aria-modal="true">
+    <div class="md-modal-panel md-modal-sm">
+      <div class="md-modal-header">
+        <h3 class="md-modal-title">+ 내 커스텀 섹터 추가</h3>
+        <button type="button" class="modal-close" id="mdCreateModalCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="md-modal-body md-modal-body-pad">
+        <form class="md-form-stack" id="mdCreateSectorForm">
+          <div class="md-form-field">
+            <label class="md-form-label" for="mdCreateSectorNameInput">섹터 이름</label>
+            <input type="text" class="md-text-input" id="mdCreateSectorNameInput" placeholder="예: AI 반도체 대장주" required />
+          </div>
+          <div class="md-form-field">
+            <label class="md-form-label" for="mdCreateSectorStocksInput">종목 목록 (쉼표 또는 줄바꿈 구분)</label>
+            <textarea class="md-textarea" id="mdCreateSectorStocksInput" placeholder="예: 삼성전자, SK하이닉스, 한미반도체"></textarea>
+          </div>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="mdCreateSectorPinnedCheck" checked />
+            <span>상단 고정(📌) 상태로 추가</span>
+          </label>
+          <div class="inline-feedback hidden" id="mdCreateSectorFeedback"></div>
+          <div class="md-form-footer">
+            <div class="md-form-footer-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="mdCreateModalCancelBtn">취소</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="mdCreateSectorSubmitBtn">섹터 생성 및 저장</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 마켓 대시보드: 키움 테마에서 불러오기 모달 -->
+  <div class="md-modal-backdrop hidden" id="mdKiwoomPickerModal" role="dialog" aria-modal="true">
+    <div class="md-modal-panel md-modal-sm">
+      <div class="md-modal-header">
+        <h3 class="md-modal-title">+ 키움 공식 테마에서 불러오기</h3>
+        <button type="button" class="modal-close" id="mdKiwoomPickerCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="md-modal-add-bar">
+        <form class="md-inline-form" id="mdKiwoomSearchForm">
+          <input type="text" class="md-text-input" id="mdKiwoomSearchInput" placeholder="테마명 검색 (예: 반도체, 방산, 로봇)" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm" id="mdKiwoomRemoteBtn">서버 검색</button>
+        </form>
+        <div class="inline-feedback hidden" id="mdKiwoomPickerFeedback"></div>
+      </div>
+      <div class="md-modal-body md-modal-body-pad">
+        <div class="md-list-stack" id="mdKiwoomThemeList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 마켓 대시보드: 종목별 메모 모달 -->
+  <div class="md-modal-backdrop md-modal-top hidden" id="mdStockMemoModal" role="dialog" aria-modal="true">
+    <div class="md-modal-panel md-modal-sm">
+      <div class="md-modal-header">
+        <div class="md-modal-title-wrap">
+          <div class="md-modal-title-row">
+            <h3 class="md-modal-title" id="mdMemoModalTitle">종목명</h3>
+            <span class="md-pill" id="mdMemoModalCode">000000</span>
+          </div>
+          <div style="font-size:12px;color:#697588;" id="mdMemoUpdatedAt">저장된 메모가 없습니다.</div>
+        </div>
+        <button type="button" class="modal-close" id="mdMemoModalCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="md-modal-body md-modal-body-pad">
+        <form class="md-form-stack" id="mdStockMemoForm">
+          <textarea class="md-textarea" id="mdStockMemoTextarea" style="min-height:155px;" placeholder="재료, 지지선, 일정, J존 참고 메모를 자유롭게 적어주세요..."></textarea>
+          <div class="inline-feedback hidden" id="mdStockMemoFeedback"></div>
+          <div class="md-form-footer">
+            <button type="button" class="btn btn-danger-outline btn-sm hidden" id="mdMemoDeleteBtn">메모 삭제</button>
+            <div class="md-form-footer-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="mdMemoCancelBtn">닫기</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="mdMemoSaveBtn">저장</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 마켓 대시보드: 단일 다크모드 메모 미리보기 툴팁 -->
+  <div class="md-memo-tooltip hidden" id="mdMemoTooltip" role="tooltip"></div>
+
+  <!-- 원클릭 자동 업데이트 확인 모달 -->
+  <div class="modal-backdrop hidden" id="updateModal" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="updateModalTitle">🆕 새 버전 업데이트 안내</h3>
+        <button type="button" class="modal-close" id="updateModalCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="update-version-banner tabular">
+          <span class="ver-cur" id="updateModalCurVer">v1.2.0</span>
+          <span class="ver-arrow">→</span>
+          <strong class="ver-new" id="updateModalNewVer">v1.2.0</strong>
+          <span class="ver-date" id="updateModalDate"></span>
+        </div>
+        <div class="update-notes-box">
+          <div class="update-notes-title">주요 변경 사항</div>
+          <p class="update-notes-text" id="updateModalNotes">-</p>
+        </div>
+        <div class="tg-info-box">
+          🛡️ <strong>개인 데이터 절대 보호</strong>: 코드 파일만 안전하게 업데이트하며,
+          API 키·텔레그램 설정·관심종목·매매기록·상태 파일·대시보드 설정은 절대 덮어쓰지 않습니다.<br />
+          • 업데이트 중 실행 중인 봇은 안전하게 중지되며, 완료 후 서버가 자동 재시작됩니다.
+        </div>
+        <div class="inline-feedback hidden" id="updateModalFeedback" role="status"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" id="updateModalCancelBtn">나중에</button>
+        <button type="button" class="btn btn-primary btn-sm" id="applyUpdateBtn">⬇️ 지금 업데이트</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 확인 모달 -->
+  <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirmModalTitle">확인</h3>
+        <button type="button" class="modal-close" id="confirmCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-message" id="confirmModalMessage"></p>
+        <div class="confirm-warning hidden" id="confirmModalWarning"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="confirmCancelBtn">취소</button>
+        <button type="button" class="btn btn-danger" id="confirmOkBtn">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 매매 달력 날짜별 상세 내역 팝업 -->
+  <div class="modal-backdrop hidden" id="dayDetailModal" role="dialog" aria-modal="true" aria-labelledby="dayDetailTitle">
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="dayDetailTitle">2026-12-22 매매 상세 내역</h3>
+          <div class="day-detail-summary tabular" id="dayDetailSummary"></div>
+        </div>
+        <button type="button" class="modal-close" id="dayDetailCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body" id="dayDetailBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="dayDetailFooterCloseBtn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 실전(real) 모드 2차 확인 모달 -->
+  <div class="modal-backdrop hidden" id="realModeModal" role="dialog" aria-modal="true" aria-labelledby="realModeModalTitle">
+    <div class="modal-panel modal-sm real-modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title val-up" id="realModeModalTitle">🚨 실전계좌(real) 모드 2차 확인</h3>
+        <button type="button" class="modal-close" id="realModeCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-message">계좌 프로필을 <strong>실전계좌 (real)</strong>로 전환하시겠습니까?</p>
+        <div class="confirm-warning">
+          ⚠️ 실제 계좌 자금으로 KRX 정규장 및 NXT(08:00~08:50 / 15:40~20:00) 시세·주문이 연동됩니다.<br />
+          • 1종목당 매수 금액은 <strong>min(슬롯 배정금, <span id="realModalCapText">한도 제한 없음</span>)</strong> 기준으로 계산됩니다.<br />
+          • NXT 시간대 주문은 현재가 ±1.5% 여유 지정가로 전송됩니다.
+        </div>
+        <label class="real-confirm-check" for="realModeCheckInput">
+          <input type="checkbox" id="realModeCheckInput" />
+          <span>실전계좌(실제 자금) 전환 및 1종목 최대 매수 한도 적용을 확인했습니다.</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="realModeCancelBtn">취소 (모의 유지)</button>
+        <button type="button" class="btn btn-danger" id="realModeConfirmBtn" disabled>실전계좌로 전환</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 텔레그램 알림 설정 모달 -->
+  <div class="modal-backdrop hidden" id="telegramModal" role="dialog" aria-modal="true" aria-labelledby="telegramModalTitle">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="telegramModalTitle">✈️ 텔레그램 알림 설정</h3>
+        <button type="button" class="modal-close" id="tgCloseBtn" aria-label="닫기">✕</button>
+      </div>
+      <form id="telegramConfigForm">
+        <div class="modal-body">
+          <div class="tg-row-toggle">
+            <label class="auto-scan-toggle" for="tgEnabledToggle">
+              <input type="checkbox" id="tgEnabledToggle" />
+              <span class="toggle-track toggle-track-sm"><span class="toggle-thumb toggle-thumb-sm"></span></span>
+              <span class="toggle-label">
+                텔레그램 실시간 알림
+                <strong class="mode-tag off" id="tgEnabledTag">OFF</strong>
+              </span>
+            </label>
+          </div>
+
+          <div class="tg-field">
+            <label class="scanner-label" for="tgBotToken">Bot Token (마스킹 보호)</label>
+            <input type="password" id="tgBotToken" class="text-input" placeholder="BotFather에서 발급받은 토큰 입력" autocomplete="new-password" />
+            <span class="tg-hint" id="tgTokenHint">저장된 토큰 없음</span>
+          </div>
+
+          <div class="tg-field">
+            <label class="scanner-label" for="tgChatId">Chat ID</label>
+            <input type="text" id="tgChatId" class="text-input tabular" placeholder="예: 123456789" autocomplete="off" />
+          </div>
+
+          <div class="tg-info-box">
+            • 말머리 자동 부착: <strong>[실전]</strong> / <strong>[연습(TEST)]</strong><br />
+            • 발송 이벤트: 매수·익절·본절·손절·20선 청산/삭제 · 자동스캔 · 신규주 등록 · 일일 요약(15:35)
+          </div>
+
+          <div class="inline-feedback hidden" id="tgFeedback" role="status"></div>
+        </div>
+        <div class="modal-footer tg-modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" id="tgTestBtn">📨 테스트 알림 발송</button>
+          <div class="tg-footer-right">
+            <button type="button" class="btn btn-secondary btn-sm" id="tgCancelBtn">닫기</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="tgSaveBtn">설정 저장</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 개별 종목 인터랙티브 차트 모달 -->
+  <div class="modal-backdrop hidden" id="stockChartModal" role="dialog" aria-modal="true" aria-labelledby="scModalTitle">
+    <div class="modal-panel sc-modal-panel">
+      <div class="modal-header sc-modal-header">
+        <div class="sc-header-left">
+          <div class="sc-title-row">
+            <h3 class="modal-title sc-stock-name" id="scModalTitle">종목명</h3>
+            <span class="sc-code-pill tabular" id="scModalCode">000000</span>
+            <span class="ex-tag krx hidden" id="scExchangeTag">KRX</span>
+            <button type="button" class="btn btn-primary btn-xs hidden" id="scAddJzoneBtn">+ J존 추가</button>
+            <span class="sc-jzone-watching hidden" id="scJzoneWatchingBadge">✓ J존 감시중</span>
+            <button type="button" class="btn btn-nzone btn-xs hidden" id="scAddNzoneBtn">+ N존 추가</button>
+            <span class="sc-nzone-watching hidden" id="scNzoneWatchingBadge">✓ N존 감시중</span>
+            <button type="button" class="btn btn-secondary btn-xs" id="scOpenMemoBtn">📝 메모</button>
+          </div>
+          <div class="sc-quote-row tabular">
+            <strong class="sc-price" id="scModalPrice">-</strong>
+            <span class="sc-rate val-flat" id="scModalRate">-</span>
+            <span class="sc-updated" id="scModalUpdated"></span>
+          </div>
+        </div>
+
+        <div class="sc-header-controls">
+          <div class="seg-group" id="scIntervalGroup" role="group" aria-label="차트 주기">
+            <button type="button" class="seg-btn active" data-sc-interval="day">일봉</button>
+            <button type="button" class="seg-btn" data-sc-interval="15m">15분</button>
+            <button type="button" class="seg-btn" data-sc-interval="5m">5분</button>
+          </div>
+
+          <div class="sc-ma-group" id="scMaGroup" aria-label="이동평균선">
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="5" checked /><span class="sc-ma-dot" style="background:#facc15"></span>5</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="10" checked /><span class="sc-ma-dot" style="background:#f472b6"></span>10</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="20" checked /><span class="sc-ma-dot" style="background:#22c55e"></span>20</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="60" checked /><span class="sc-ma-dot" style="background:#a855f7"></span>60</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="120" /><span class="sc-ma-dot" style="background:#94a3b8"></span>120</label>
+          </div>
+
+          <button type="button" class="btn btn-secondary btn-xs" id="scRefreshBtn" title="차트 강제 새로고침">↻</button>
+          <button type="button" class="modal-close" id="scModalCloseBtn" aria-label="닫기">✕</button>
+        </div>
+      </div>
+
+      <div class="sc-jzone-bar hidden" id="scJzoneBar"></div>
+      <div class="sc-error-banner hidden" id="scErrorBanner" role="alert"></div>
+
+      <div class="sc-chart-stage">
+        <div class="sc-chart-legend tabular" id="scChartLegend">차트 데이터를 불러오는 중입니다...</div>
+        <div class="sc-chart-container" id="scChartContainer"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/dashboard.js?v=20261230-search" defer></script>
+  <script src="/static/market_extra.js?v=20261230-ui2" defer></script>
+  <script src="/static/stock_chart_modal.js?v=20261230-ui2" defer></script>
+  <script src="/static/nzone_ui.js?v=20261230-scan2" defer></script>
+  <script src="/static/app.js?v=20261230-v12" defer></script>
+</body>
+</html>

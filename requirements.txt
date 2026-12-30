@@ -1,0 +1,5 @@
+# 잔나비 (Jannabi) 원클릭 배포 패키지 v1.2 필수 파이썬 패키지
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+kwcli>=1.0.0
