@@ -60,6 +60,7 @@ else:
 
 from realtime_hub import (
     ALLOWED_PROFILES,
+    DEFAULT_MAX_BUY_SLOTS,
     TRADING_CONFIG_PATH,
     MarketSessionInfo,
     RealtimeQuoteHub,
@@ -70,6 +71,7 @@ from realtime_hub import (
     is_krx_holiday,
     is_nxt_trade_timestamp,
     load_trading_config,
+    normalize_max_slots,
 )
 from telegram_notifier import (
     load_telegram_config,
@@ -89,7 +91,7 @@ EXCHANGE: str = "KRX"                     # 국내 거래소 구분 ("KRX")
 
 USABLE_CASH_RATIO: float = 0.95           # 기준 자금 중 사용 가능 비율 (95%, 예비비 5% 유보)
 RESERVE_CASH_RATIO: float = 0.05          # 계좌 예비비 유보 비율 (5%, 매매 미사용)
-MAX_BUY_SLOTS: int = 4                    # 선착순 통합 최대 동시 보유(매수) 슬롯 수 (고정 4종목, 종목당 23.75%, 수정 불가)
+MAX_BUY_SLOTS: int = DEFAULT_MAX_BUY_SLOTS  # 선착순 통합 최대 동시 보유(매수) 슬롯 수 (사용자 설정 1~10, 기본 4)
 TEST_VIRTUAL_CAPITAL_KRW: int = 10_000_000  # 연습 모드(TEST_MODE=True) 전용 가상 기준 자금 (1,000만 원)
 FALLBACK_TOTAL_CASH: int | None = None    # 예수금 조회 실패 시 대체 금액(원). None이면 신규 매수 안전 중단
 BUY_WEIGHTS: dict[str, float] = {         # 슬롯 예산 내 분할 매수 비중 (합계 0.90, 슬롯 여유분 10% 유지)
@@ -147,11 +149,12 @@ PID_FILE_NAME: str = ".fzone_bot.pid"
 # ==============================================================================
 
 
-# 공유 계좌 프로필 및 실전 1종목 최대 매수 한도 · NXT 옵션 로드 (기본: 모의계좌 / 100,000원)
+# 공유 계좌 프로필 및 최대 슬롯(1~10)·실전 1종목 최대 매수 한도·NXT 옵션 로드
 _INITIAL_TRADING_CFG = load_trading_config()
 ALLOWED_PROFILE: str = str(_INITIAL_TRADING_CFG["profile"])
 ACTIVE_MODE: str = str(_INITIAL_TRADING_CFG["mode"])
 REAL_MAX_PER_STOCK_KRW: int = int(_INITIAL_TRADING_CFG["real_max_per_stock_krw"])
+MAX_BUY_SLOTS = normalize_max_slots(_INITIAL_TRADING_CFG.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
 NXT_ENABLED: bool = bool(_INITIAL_TRADING_CFG.get("nxt_enabled", True))
 NXT_PREMARKET_REF_HIGH_ENABLED: bool = bool(_INITIAL_TRADING_CFG.get("nxt_premarket_ref_high_enabled", False))
 PYRAMID_MODE_ENABLED: bool = bool(_INITIAL_TRADING_CFG.get("pyramid_mode_enabled", False))
@@ -198,8 +201,8 @@ def get_active_tp_rates() -> tuple[float, float, float, str, str, str]:
 
 
 def reload_trading_config_if_changed() -> None:
-    """fzone_trading_config.json 변경 시 J존/N존 ON·OFF, 불타기 모드, NXT, 실전 한도를 즉시 반영합니다."""
-    global REAL_MAX_PER_STOCK_KRW, NXT_ENABLED, NXT_PREMARKET_REF_HIGH_ENABLED
+    """fzone_trading_config.json 변경 시 최대 슬롯(1~10), J존/N존 ON·OFF, 불타기 모드, NXT, 실전 한도를 즉시 반영합니다."""
+    global REAL_MAX_PER_STOCK_KRW, MAX_BUY_SLOTS, NXT_ENABLED, NXT_PREMARKET_REF_HIGH_ENABLED
     global PYRAMID_MODE_ENABLED, JZONE_ENABLED, NZONE_ENABLED, _TRADING_CFG_MTIME
     if not TRADING_CONFIG_PATH.exists():
         return
@@ -215,10 +218,12 @@ def reload_trading_config_if_changed() -> None:
     prev_nxt = NXT_ENABLED
     prev_pre_ref = NXT_PREMARKET_REF_HIGH_ENABLED
     prev_cap = REAL_MAX_PER_STOCK_KRW
+    prev_slots = MAX_BUY_SLOTS
     prev_jzone = JZONE_ENABLED
     prev_nzone = NZONE_ENABLED
 
     REAL_MAX_PER_STOCK_KRW = int(cfg.get("real_max_per_stock_krw") or 0)
+    MAX_BUY_SLOTS = normalize_max_slots(cfg.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
     NXT_ENABLED = bool(cfg.get("nxt_enabled", True))
     NXT_PREMARKET_REF_HIGH_ENABLED = bool(cfg.get("nxt_premarket_ref_high_enabled", False))
     PYRAMID_MODE_ENABLED = bool(cfg.get("pyramid_mode_enabled", False))
@@ -230,12 +235,15 @@ def reload_trading_config_if_changed() -> None:
         or prev_nxt != NXT_ENABLED
         or prev_pre_ref != NXT_PREMARKET_REF_HIGH_ENABLED
         or prev_cap != REAL_MAX_PER_STOCK_KRW
+        or prev_slots != MAX_BUY_SLOTS
         or prev_jzone != JZONE_ENABLED
         or prev_nzone != NZONE_ENABLED
     ):
         _, _, _, tp1_lbl, tp2_lbl, tp3_lbl = get_active_tp_rates()
+        slot_pct = (USABLE_CASH_RATIO * 100.0) / MAX_BUY_SLOTS
         log(
-            f"[실시간 설정 동기화] J존={'ON' if JZONE_ENABLED else 'OFF'} · N존={'ON' if NZONE_ENABLED else 'OFF'} · "
+            f"[실시간 설정 동기화] 최대슬롯={MAX_BUY_SLOTS}슬롯(종목당 {slot_pct:.2f}%) · "
+            f"J존={'ON' if JZONE_ENABLED else 'OFF'} · N존={'ON' if NZONE_ENABLED else 'OFF'} · "
             f"불타기(+2%)={'ON' if PYRAMID_MODE_ENABLED else 'OFF'} (J익절 {tp1_lbl}/{tp2_lbl}/{tp3_lbl}) · "
             f"NXT={'ON' if NXT_ENABLED else 'OFF'} · 프리마켓고점갱신={'ON' if NXT_PREMARKET_REF_HIGH_ENABLED else 'OFF'} · "
             f"실전한도={f'{REAL_MAX_PER_STOCK_KRW:,}원' if REAL_MAX_PER_STOCK_KRW > 0 else '제한없음'}",
@@ -639,16 +647,16 @@ def compute_daily_allocation(
     orderable_deposit: int | None = None,
     held_buy_amount: int = 0,
     profile: str | None = None,
-    max_slots: int = MAX_BUY_SLOTS,
+    max_slots: int | None = None,
 ) -> DailyAllocation:
     """
-    예비비 5% 제외 + 95% 4등분 선착순 통합 4슬롯(종목당 23.75% 고정, 수정 불가) 예산 배분을 계산합니다.
+    예비비 5% 제외 + 95% ÷ 사용자 설정 max_slots(1~10, 기본 4) 선착순 통합 슬롯 예산 배분을 계산합니다.
     - 전체 기준 자금(total_deposit) = 주문가능 예수금 + 현재 봇 보유 종목 총 매입금액 (장 시작 시 고정)
     - 총 사용 가능 금액 = 전체 기준 자금 × 95% (예비비 5% 유보)
-    - 1슬롯 배정 예산 = 총 사용 가능 금액 ÷ 4 (관심종목 수 N 및 존 구분과 무관하게 23.75% 고정)
+    - 1슬롯 배정 예산 = 총 사용 가능 금액 ÷ max_slots (관심종목 수 N 및 존 구분과 무관하게 동적 균등 배분)
     - 실전 한도(real_max_per_stock_krw) > 0 이면 min(1슬롯 예산, 실전 한도) 적용, 0이면 1슬롯 예산 그대로 적용
     """
-    slots = MAX_BUY_SLOTS
+    slots = normalize_max_slots(MAX_BUY_SLOTS if max_slots is None else max_slots, DEFAULT_MAX_BUY_SLOTS)
     count = len(active_codes)
     base_capital = max(0, int(total_deposit))
     ord_dep = base_capital if orderable_deposit is None else max(0, int(orderable_deposit))
@@ -710,7 +718,8 @@ def compute_daily_allocation(
 def format_allocation_log(alloc: DailyAllocation, *, prefix: str = "[예산 배분]") -> str:
     ratio_pct = int(round(alloc.usable_cash_ratio * 100))
     reserve_cash_pct = max(0, 100 - ratio_pct)
-    slots = MAX_BUY_SLOTS
+    slots = normalize_max_slots(alloc.max_slots, MAX_BUY_SLOTS)
+    slot_pct = (alloc.usable_cash_ratio * 100.0) / slots
     b1_pct = int(round(BUY_WEIGHTS["B1"] * 100))
     b2_pct = int(round(BUY_WEIGHTS["B2"] * 100))
     reserve_pct = max(0, 100 - b1_pct - b2_pct)
@@ -730,7 +739,7 @@ def format_allocation_log(alloc: DailyAllocation, *, prefix: str = "[예산 배�
         f"예비비({reserve_cash_pct}%): {reserve_cash:,}원 유보 | "
         f"사용 가능({ratio_pct}%): {alloc.usable_total:,}원 | "
         f"선착순 {slots}슬롯(감시 {alloc.active_count}종목) | "
-        f"1슬롯 예산(약 {ratio_pct / slots:.1f}%): {alloc.stock_budget:,}원 "
+        f"1슬롯 예산({slot_pct:.2f}%): {alloc.stock_budget:,}원 "
         f"(J1 {b1_pct}%: {alloc.b1_budget:,}원 / J2 {b2_pct}%: {alloc.b2_budget:,}원 / "
         f"슬롯여유 {reserve_pct}%: {reserve_amt:,}원)"
     )
@@ -1322,9 +1331,13 @@ def save_persisted_state(
     states: dict[str, StockState],
     allocation: DailyAllocation | None,
 ) -> None:
-    """종목별 상태와 당일 예산 배분을 현재 활성 상태 파일에 임시 파일을 거쳐 원자적으로 저장합니다."""
+    """종목별 상태와 당일 예산 배분·사용자 슬롯 설정을 현재 활성 상태 파일에 임시 파일을 거쳐 원자적으로 저장합니다."""
     state_path = get_active_state_path()
-    payload: dict[str, Any] = {}
+    payload: dict[str, Any] = {
+        "_settings": {
+            "max_slots": MAX_BUY_SLOTS,
+        },
+    }
     if allocation is not None:
         payload[ALLOCATION_STATE_KEY] = allocation.to_dict()
     for code, st in states.items():
@@ -2376,10 +2389,26 @@ class FZoneAutoBot:
         )
 
     def get_stage_budget(self, stage: str) -> tuple[int, int]:
-        """잠긴 당일 배분에서 (종목당 총 슬롯 예산, 해당 단계 J1/J2 또는 N1/N2/N3 배정 예산)을 반환합니다."""
-        if self.allocation is None or self.allocation.stock_budget <= 0:
+        """잠긴 당일 배분에서 (종목당 총 슬롯 예산, 해당 단계 J1/J2 또는 N1/N2/N3 배정 예산)을 반환합니다.
+        실행 중 사용자 설정 max_slots가 변경되면 즉시 새 슬롯 수 기준으로 재산출합니다."""
+        if self.allocation is None or self.allocation.usable_total <= 0:
             return 0, 0
+        if int(self.allocation.max_slots or 0) != MAX_BUY_SLOTS:
+            raw_slot = int(Decimal(self.allocation.usable_total) // Decimal(MAX_BUY_SLOTS))
+            sb = (
+                min(raw_slot, REAL_MAX_PER_STOCK_KRW)
+                if (ACTIVE_MODE == "real" and (not TEST_MODE) and REAL_MAX_PER_STOCK_KRW > 0)
+                else raw_slot
+            )
+            self.allocation.max_slots = MAX_BUY_SLOTS
+            self.allocation.stock_budget = sb
+            self.allocation.b1_budget = int(Decimal(sb) * Decimal(str(BUY_WEIGHTS["B1"])))
+            self.allocation.b2_budget = int(Decimal(sb) * Decimal(str(BUY_WEIGHTS["B2"])))
+            self.allocation.reserve_budget = max(0, sb - self.allocation.b1_budget - self.allocation.b2_budget)
+            self.persist()
         sb = self.allocation.stock_budget
+        if sb <= 0:
+            return 0, 0
         if stage in NZONE_BUY_WEIGHTS:
             return sb, int(Decimal(sb) * Decimal(str(NZONE_BUY_WEIGHTS[stage])))
         stage_map = {
@@ -2466,12 +2495,15 @@ class FZoneAutoBot:
             )
             return False
 
-        # 1) 선착순 통합 4슬롯 제한 (J존 + N존 공유, 1차 신규 진입 J1/N1 시에만 슬롯 카운트 적용)
+        # 1) 선착순 통합 max_slots 제한 (J존 + N존 공유, 1차 신규 진입 J1/N1 시에만 슬롯 카운트 적용)
+        #    * 보유 종목 수보다 적은 슬롯 수로 축소된 경우에도 기존 보유분은 강제 매도하지 않고 신규 진입만 차단
         is_new_slot_entry = (stage in ("B1", "N1") and state.holding_qty <= 0)
         slot_reserved = False
         if is_new_slot_entry:
             with self._slot_lock:
                 occupied = self.get_occupied_slot_codes()
+                if len(occupied) < MAX_BUY_SLOTS:
+                    self._slot_full_logged.clear()
                 if skey not in occupied and len(occupied) >= MAX_BUY_SLOTS:
                     if skey not in self._slot_full_logged:
                         self._slot_full_logged.add(skey)

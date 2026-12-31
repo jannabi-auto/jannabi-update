@@ -143,6 +143,28 @@
 
           <div class="drawer-field-box">
             <div class="drawer-row-info">
+              <label class="drawer-row-label" for="maxSlotsSelect">최대 매수 슬롯 수 (1~10)</label>
+              <span class="drawer-row-desc">J존·N존 통합 선착순 보유 한도 (95% ÷ 슬롯 수 자동 배분 · 기본 4)</span>
+            </div>
+            <div class="drawer-cap-row">
+              <select id="maxSlotsSelect" class="text-input tabular" aria-label="최대 매수 슬롯 수">
+                <option value="1">1슬롯 (종목당 95%)</option>
+                <option value="2">2슬롯 (종목당 47.5%)</option>
+                <option value="3">3슬롯 (종목당 31.67%)</option>
+                <option value="4" selected>4슬롯 (종목당 23.75% · 기본)</option>
+                <option value="5">5슬롯 (종목당 19%)</option>
+                <option value="6">6슬롯 (종목당 15.83%)</option>
+                <option value="7">7슬롯 (종목당 13.57%)</option>
+                <option value="8">8슬롯 (종목당 11.88%)</option>
+                <option value="9">9슬롯 (종목당 10.56%)</option>
+                <option value="10">10슬롯 (종목당 9.5%)</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" id="saveMaxSlotsBtn">적용</button>
+            </div>
+          </div>
+
+          <div class="drawer-field-box">
+            <div class="drawer-row-info">
               <label class="drawer-row-label" for="realCapInput">실전 1종목 최대 매수 한도 (원)</label>
               <span class="drawer-row-desc">0 또는 빈칸 입력 시 제한 없음(슬롯 균등 배분 그대로 적용)</span>
             </div>
@@ -238,7 +260,7 @@
           <div class="drawer-section-title">4. 프로그램 정보 &amp; 업데이트</div>
           <div class="drawer-row">
             <div class="drawer-row-info">
-              <strong class="drawer-row-label">현재 버전 <span class="version-pill tabular" id="settingsCurrentVersion">v1.2.1</span></strong>
+              <strong class="drawer-row-label">현재 버전 <span class="version-pill tabular" id="settingsCurrentVersion">v1.2.2</span></strong>
               <span class="drawer-row-desc" id="settingsUpdateStatus">업데이트 확인 대기 중</span>
             </div>
             <div class="drawer-update-actions">
@@ -1291,9 +1313,9 @@
       </div>
       <div class="modal-body">
         <div class="update-version-banner tabular">
-          <span class="ver-cur" id="updateModalCurVer">v1.2.1</span>
+          <span class="ver-cur" id="updateModalCurVer">v1.2.2</span>
           <span class="ver-arrow">→</span>
-          <strong class="ver-new" id="updateModalNewVer">v1.2.1</strong>
+          <strong class="ver-new" id="updateModalNewVer">v1.2.2</strong>
           <span class="ver-date" id="updateModalDate"></span>
         </div>
         <div class="update-notes-box">
@@ -1480,6 +1502,6 @@
   <script src="/static/market_extra.js?v=20261230-ui2" defer></script>
   <script src="/static/stock_chart_modal.js?v=20261230-ui2" defer></script>
   <script src="/static/nzone_ui.js?v=20261230-scan2" defer></script>
-  <script src="/static/app.js?v=20261231-4slot" defer></script>
+  <script src="/static/app.js?v=20261231-v122" defer></script>
 </body>
 </html>

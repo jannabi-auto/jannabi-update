@@ -56,6 +56,8 @@
     profileSwitchGroup: document.getElementById("profileSwitchGroup"),
     realCapInput: document.getElementById("realCapInput"),
     saveRealCapBtn: document.getElementById("saveRealCapBtn"),
+    maxSlotsSelect: document.getElementById("maxSlotsSelect"),
+    saveMaxSlotsBtn: document.getElementById("saveMaxSlotsBtn"),
     activeExchangePill: document.getElementById("activeExchangePill"),
     watchlistExchangeBadge: document.getElementById("watchlistExchangeBadge"),
     nxtEnabledToggle: document.getElementById("nxtEnabledToggle"),
@@ -669,6 +671,19 @@
     return parsed;
   }
 
+  function parseMaxSlotsInput() {
+    const raw = (els.maxSlotsSelect?.value ?? "").trim();
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed) || parsed < 1 || parsed > 10) return -1;
+    return parsed;
+  }
+
+  function formatSlotPct(maxSlots) {
+    const n = Math.min(10, Math.max(1, Number(maxSlots) || 4));
+    const pct = 95 / n;
+    return String(Number(pct.toFixed(2)));
+  }
+
   function formatCapLabel(capVal) {
     const cap = Number(capVal) || 0;
     return cap > 0 ? fmtWon(cap) : "한도 제한 없음 (균등 배분)";
@@ -792,6 +807,8 @@
     state.trading = trading;
     const isReal = trading.mode === "real";
     const cap = trading.real_max_per_stock_krw == null ? 0 : Math.max(0, Number(trading.real_max_per_stock_krw) || 0);
+    const maxSlots = Math.min(10, Math.max(1, parseInt(trading.max_slots ?? 4, 10) || 4));
+    const slotPctStr = formatSlotPct(maxSlots);
     const nxtOn = trading.nxt_enabled !== false;
     const preRefOn = Boolean(trading.nxt_premarket_ref_high_enabled);
     const pyramidOn = Boolean(trading.pyramid_mode_enabled);
@@ -808,8 +825,8 @@
     if (els.realModeBannerSub) {
       els.realModeBannerSub.textContent =
         cap > 0
-          ? "(min(1슬롯 23.75% 예산, 최대 한도) 적용 · 선착순 통합 4슬롯 · 예비비 5% 유보)"
-          : "(예비비 5% 제외 · 선착순 통합 4슬롯 기준 95% ÷ 4 · 종목당 23.75%)";
+          ? `(min(1슬롯 ${slotPctStr}% 예산, 최대 한도) 적용 · 선착순 통합 ${maxSlots}슬롯 · 예비비 5% 유보)`
+          : `(예비비 5% 제외 · 선착순 통합 ${maxSlots}슬롯 기준 95% ÷ ${maxSlots} · 종목당 ${slotPctStr}%)`;
     }
     document.title = isReal ? "🔴 🐵 잔나비" : "🐵 잔나비";
 
@@ -857,6 +874,9 @@
 
     if (syncCapInput || document.activeElement !== els.realCapInput) {
       els.realCapInput.value = cap > 0 ? String(cap) : "";
+    }
+    if (els.maxSlotsSelect && (syncCapInput || document.activeElement !== els.maxSlotsSelect)) {
+      els.maxSlotsSelect.value = String(maxSlots);
     }
     updateOpsSummaryBar();
   }
@@ -1198,7 +1218,7 @@
     // 연습 모드(TEST_MODE ON) 가상 보유 현황 요약 vs 실전계좌 현황 전환 표시
     renderVirtualPortfolio(data.virtual_portfolio, { testMode });
 
-    // 예산 요약 (예비비 5% 제외 + 95% ÷ 4 선착순 통합 4슬롯 고정 — J존·N존 통합 공유, 수정 불가)
+    // 예산 요약 (예비비 5% 제외 + 95% ÷ 사용자 설정 max_slots 선착순 통합 슬롯 — J존·N존 통합 공유)
     const b = data.budget || {};
     const rowsForHold = Array.isArray(data.watchlist) ? data.watchlist : [];
     const nRowsForHold = Array.isArray(data.nzone_watchlist) ? data.nzone_watchlist : [];
@@ -1226,7 +1246,11 @@
             : (ordDep > 0 || heldBuy > 0 ? ordDep + heldBuy : Number(b.total_deposit || 0))
         );
 
-    const maxSlots = 4;
+    const maxSlots = Math.min(
+      10,
+      Math.max(1, parseInt(b.max_slots ?? data.trading?.max_slots ?? state.trading?.max_slots ?? 4, 10) || 4)
+    );
+    const slotPctStr = formatSlotPct(maxSlots);
     const usableTotal = baseCap > 0 ? Math.floor(baseCap * 0.95) : 0;
     const resCash = baseCap > 0 ? Math.max(0, baseCap - usableTotal) : 0;
     const resPct = 5;
@@ -1247,9 +1271,10 @@
       : `${usedSlots} / ${maxSlots} 사용 중`;
 
     if (els.budgetSlotPctTag) {
-      els.budgetSlotPctTag.textContent = "슬롯당 23.75%";
+      els.budgetSlotPctTag.textContent = `슬롯당 배정금 ${slotPctStr}%`;
     }
     if (els.slotProgressBar) {
+      els.slotProgressBar.setAttribute("aria-label", `통합 ${maxSlots}슬롯 사용 현황`);
       let segs = "";
       for (let i = 0; i < maxSlots; i += 1) {
         const filled = i < usedSlots;
@@ -1304,8 +1329,8 @@
     els.budgetPerStock.textContent = slotBudget > 0 ? fmtWon(slotBudget) : "-";
     els.budgetBreakdown.textContent =
       slotBudget > 0
-        ? `선착순 통합 4슬롯 (95% ÷ 4 · 23.75%) · J ${fmtWon(b1Budget)}/${fmtWon(b2Budget)} · N ${fmtWon(n1Budget)}/${fmtWon(n1Budget)}/${fmtWon(n3Budget)}`
-        : "선착순 통합 4슬롯 기준 (95% ÷ 4 · 종목당 23.75%)";
+        ? `선착순 통합 ${maxSlots}슬롯 기준 (95% ÷ ${maxSlots} · ${slotPctStr}%) · J ${fmtWon(b1Budget)}/${fmtWon(b2Budget)} · N ${fmtWon(n1Budget)}/${fmtWon(n1Budget)}/${fmtWon(n3Budget)}`
+        : `선착순 통합 ${maxSlots}슬롯 기준 (95% ÷ ${maxSlots} · 종목당 ${slotPctStr}%)`;
 
     updateOpsSummaryBar();
     updateHeroRealizedKpi(data);
@@ -2316,6 +2341,7 @@
   async function applyTradingConfig({
     profile,
     realMaxCap,
+    maxSlots = els.maxSlotsSelect ? parseMaxSlotsInput() : (Number(state.trading?.max_slots) || 4),
     nxtEnabled = els.nxtEnabledToggle ? Boolean(els.nxtEnabledToggle.checked) : true,
     nxtPremarketRef = els.nxtPremarketRefToggle ? Boolean(els.nxtPremarketRefToggle.checked) : false,
     pyramidMode = els.pyramidModeToggle ? Boolean(els.pyramidModeToggle.checked) : false,
@@ -2323,6 +2349,7 @@
     nzoneEnabled = els.nzoneEnabledToggle ? Boolean(els.nzoneEnabledToggle.checked) : true,
     confirmedReal = false,
   }) {
+    const safeSlots = maxSlots >= 1 && maxSlots <= 10 ? maxSlots : (Number(state.trading?.max_slots) || 4);
     try {
       const res = await fetch("/api/trading-config", {
         method: "PUT",
@@ -2330,6 +2357,7 @@
         body: JSON.stringify({
           profile,
           real_max_per_stock_krw: realMaxCap,
+          max_slots: safeSlots,
           nxt_enabled: nxtEnabled,
           nxt_premarket_ref_high_enabled: nxtPremarketRef,
           pyramid_mode_enabled: pyramidMode,
@@ -2345,14 +2373,16 @@
       fetchAccount({ force: true });
       fetchLogs();
       const capText = formatCapLabel(data.trading.real_max_per_stock_krw);
+      const savedSlots = Number(data.trading.max_slots) || 4;
+      const savedPct = formatSlotPct(savedSlots);
       const pyramidText = data.trading.pyramid_mode_enabled
         ? "🔥 불타기(+2%) ON"
         : "불타기 OFF";
       const zoneText = `J존 ${data.trading.jzone_enabled !== false ? "ON" : "OFF"} · N존 ${data.trading.nzone_enabled !== false ? "ON" : "OFF"}`;
       showNotice(
         data.trading.mode === "real"
-          ? `🔴 실전(real) 설정 적용 · ${zoneText} · ${pyramidText} · 한도: ${capText} · NXT ${data.trading.nxt_enabled ? "ON" : "OFF"}`
-          : `계좌/전략 설정 저장 완료: ${zoneText} · ${pyramidText} · 한도: ${capText} · NXT ${data.trading.nxt_enabled ? "ON" : "OFF"}`,
+          ? `🔴 실전(real) 설정 적용 · 통합 ${savedSlots}슬롯(${savedPct}%) · ${zoneText} · ${pyramidText} · 한도: ${capText} · NXT ${data.trading.nxt_enabled ? "ON" : "OFF"}`
+          : `계좌/전략 설정 저장 완료: 통합 ${savedSlots}슬롯(${savedPct}%) · ${zoneText} · ${pyramidText} · 한도: ${capText} · NXT ${data.trading.nxt_enabled ? "ON" : "OFF"}`,
         data.trading.mode === "real" ? "info" : "success",
         6000
       );
@@ -2565,6 +2595,23 @@
       confirmedReal: state.trading.mode === "real",
     });
   });
+
+  if (els.saveMaxSlotsBtn) {
+    els.saveMaxSlotsBtn.addEventListener("click", () => {
+      const slots = parseMaxSlotsInput();
+      if (slots < 1 || slots > 10) {
+        showNotice("최대 매수 슬롯 수는 1~10 사이의 정수로 선택해 주세요.", "error");
+        return;
+      }
+      const cap = Math.max(0, parseRealCapInput());
+      applyTradingConfig({
+        profile: state.trading.profile,
+        realMaxCap: cap,
+        maxSlots: slots,
+        confirmedReal: state.trading.mode === "real",
+      });
+    });
+  }
 
   if (els.nxtEnabledToggle) {
     els.nxtEnabledToggle.addEventListener("change", () => {

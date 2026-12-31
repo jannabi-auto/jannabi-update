@@ -49,6 +49,9 @@ from dashboard_module import (
 from market_extra_module import MarketExtraService
 from realtime_hub import (
     ALLOWED_PROFILES,
+    DEFAULT_MAX_BUY_SLOTS,
+    MAX_MAX_BUY_SLOTS,
+    MIN_MAX_BUY_SLOTS,
     RealtimeQuoteHub,
     RealtimeTick,
     get_krx_holiday_reason,
@@ -57,6 +60,7 @@ from realtime_hub import (
     is_krx_holiday,
     is_nxt_trade_timestamp,
     load_trading_config,
+    normalize_max_slots,
     save_trading_config,
 )
 from telegram_notifier import (
@@ -105,7 +109,7 @@ WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
 
 USABLE_CASH_RATIO = 0.95
 RESERVE_CASH_RATIO = 0.05
-MAX_BUY_SLOTS = 4
+MAX_BUY_SLOTS = DEFAULT_MAX_BUY_SLOTS
 TEST_VIRTUAL_CAPITAL_KRW = 10_000_000  # 연습 모드(TEST_MODE=True) 전용 가상 기준 자금 (1,000만 원)
 BUY_WEIGHT_B1 = 0.45
 BUY_WEIGHT_B2 = 0.45
@@ -177,6 +181,7 @@ class ScannerAddRequest(BaseModel):
 class TradingConfigRequest(BaseModel):
     profile: str
     real_max_per_stock_krw: int | None = 0
+    max_slots: int | None = None
     nxt_enabled: bool = True
     nxt_premarket_ref_high_enabled: bool = False
     pyramid_mode_enabled: bool | None = None
@@ -1402,12 +1407,13 @@ class ControllerService:
         self._code_to_name: dict[str, str] = {}
         self._stock_meta: dict[str, dict[str, Any]] = {}
 
-        # 공유 계좌 프로필 (기본: 실전계좌(real) 고정 / 실전 1종목 한도 0=제한 없음 / NXT · 불타기 옵션)
+        # 공유 계좌 프로필 (기본: 실전계좌(real) 고정 / 최대 매수 슬롯 1~10 기본 4 / 실전 1종목 한도 0=제한 없음 / NXT · 불타기 옵션)
         tcfg = load_trading_config()
         if str(tcfg.get("profile") or "") != "실전계좌":
             tcfg = save_trading_config(
                 profile="실전계좌",
                 real_max_per_stock_krw=int(tcfg.get("real_max_per_stock_krw") if tcfg.get("real_max_per_stock_krw") is not None else 0),
+                max_slots=normalize_max_slots(tcfg.get("max_slots"), DEFAULT_MAX_BUY_SLOTS),
                 nxt_enabled=bool(tcfg.get("nxt_enabled", True)),
                 nxt_premarket_ref_high_enabled=bool(tcfg.get("nxt_premarket_ref_high_enabled", False)),
                 pyramid_mode_enabled=bool(tcfg.get("pyramid_mode_enabled", False)),
@@ -1415,6 +1421,7 @@ class ControllerService:
         self._active_profile: str = "실전계좌"
         self._active_mode: str = "real"
         self._real_max_per_stock_krw: int = int(tcfg["real_max_per_stock_krw"])
+        self._max_slots: int = normalize_max_slots(tcfg.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
         self._nxt_enabled: bool = bool(tcfg.get("nxt_enabled", True))
         self._nxt_premarket_ref_high_enabled: bool = bool(tcfg.get("nxt_premarket_ref_high_enabled", False))
         self._pyramid_mode_enabled: bool = bool(tcfg.get("pyramid_mode_enabled", False))
@@ -2283,6 +2290,7 @@ class ControllerService:
             "profile": self._active_profile,
             "mode": self._active_mode,
             "real_max_per_stock_krw": self._real_max_per_stock_krw,
+            "max_slots": self._max_slots,
             "nxt_enabled": self._nxt_enabled,
             "nxt_premarket_ref_high_enabled": self._nxt_premarket_ref_high_enabled,
             "pyramid_mode_enabled": self._pyramid_mode_enabled,
@@ -2302,6 +2310,16 @@ class ControllerService:
         cap = int(body.real_max_per_stock_krw or 0)
         if cap < 0:
             raise ValueError("실전 1종목 최대 매수 한도는 0원(제한 없음) 또는 양의 금액이어야 합니다.")
+
+        if body.max_slots is None:
+            eff_max_slots = self._max_slots
+        else:
+            try:
+                eff_max_slots = int(body.max_slots)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"최대 매수 슬롯 수는 {MIN_MAX_BUY_SLOTS}~{MAX_MAX_BUY_SLOTS} 사이의 정수여야 합니다.") from exc
+            if eff_max_slots < MIN_MAX_BUY_SLOTS or eff_max_slots > MAX_MAX_BUY_SLOTS:
+                raise ValueError(f"최대 매수 슬롯 수는 {MIN_MAX_BUY_SLOTS}~{MAX_MAX_BUY_SLOTS} 사이의 정수여야 합니다.")
 
         profile_changed = target_profile != self._active_profile
         if profile_changed and self.get_bot_status().get("running"):
@@ -2324,6 +2342,7 @@ class ControllerService:
             saved = save_trading_config(
                 profile=target_profile,
                 real_max_per_stock_krw=cap,
+                max_slots=eff_max_slots,
                 nxt_enabled=bool(body.nxt_enabled),
                 nxt_premarket_ref_high_enabled=bool(body.nxt_premarket_ref_high_enabled),
                 pyramid_mode_enabled=eff_pyramid,
@@ -2335,6 +2354,7 @@ class ControllerService:
         self._active_profile = str(saved["profile"])
         self._active_mode = str(saved["mode"])
         self._real_max_per_stock_krw = int(saved["real_max_per_stock_krw"])
+        self._max_slots = normalize_max_slots(saved.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
         self._nxt_enabled = bool(saved["nxt_enabled"])
         self._nxt_premarket_ref_high_enabled = bool(saved["nxt_premarket_ref_high_enabled"])
         self._pyramid_mode_enabled = bool(saved.get("pyramid_mode_enabled", False))
@@ -2356,13 +2376,15 @@ class ControllerService:
 
         mode_kr = "🔴 실전(real)" if self._active_mode == "real" else "모의(demo)"
         cap_desc = f"{self._real_max_per_stock_krw:,}원" if self._real_max_per_stock_krw > 0 else "한도 제한 없음 (균등 배분)"
+        slot_pct = (USABLE_CASH_RATIO * 100.0) / self._max_slots
         pyramid_desc = (
             "ON (익절 +3.5%/+4.5%/+5.5%)"
             if self._pyramid_mode_enabled
             else "OFF (익절 +4%/+5%/+6%)"
         )
         append_controller_log(
-            f"계좌/NXT/전략 설정 변경 -> {self._active_profile} [{mode_kr}] · "
+            f"계좌/슬롯/전략 설정 변경 -> {self._active_profile} [{mode_kr}] · "
+            f"최대 슬롯 {self._max_slots}슬롯(종목당 {slot_pct:.2f}%) · "
             f"J존={'ON' if self._jzone_enabled else 'OFF'} · N존={'ON' if self._nzone_enabled else 'OFF'} · "
             f"실전 한도 {cap_desc} · NXT={'ON' if self._nxt_enabled else 'OFF'} · "
             f"프리마켓 고점갱신={'ON' if self._nxt_premarket_ref_high_enabled else 'OFF'} · "
@@ -5593,7 +5615,8 @@ class ControllerService:
                 }
             )
 
-        # 예산 배분 요약 계산: 예비비 5% 제외 + 95% 4등분 선착순 통합 4슬롯 (종목당 23.75% 고정, J존 + N존 공유!)
+        # 예산 배분 요약 계산: 예비비 5% 제외 + 95% ÷ 사용자 설정 max_slots(1~10, 기본 4) 선착순 통합 슬롯 (J존 + N존 공유)
+        cur_max_slots = normalize_max_slots(self._max_slots, DEFAULT_MAX_BUY_SLOTS)
         is_test_mode = read_test_mode_flag()
         live_deposit = int(self._account_cache.get("deposit") or 0) if self._account_cache else 0
         bot_held_slots: set[str] = set()
@@ -5612,7 +5635,7 @@ class ControllerService:
                     bot_held_buy_amount += int(round(inv_a))
 
         used_slots = len(bot_held_slots)
-        slots_full = used_slots >= MAX_BUY_SLOTS
+        slots_full = used_slots >= cur_max_slots
         total_eligible_active = eligible_active_count + n_eligible_active
         total_scheduled_active = scheduled_active_count + n_scheduled_active
         target_n = total_eligible_active if total_eligible_active > 0 else total_scheduled_active
@@ -5622,16 +5645,20 @@ class ControllerService:
             orderable_display = max(0, TEST_VIRTUAL_CAPITAL_KRW - bot_held_buy_amount)
             usable_total = int(Decimal(base_capital) * Decimal(str(USABLE_CASH_RATIO)))
             reserve_cash_amount = max(0, base_capital - usable_total)
-            raw_slot_budget = int(Decimal(usable_total) // Decimal(MAX_BUY_SLOTS))
+            raw_slot_budget = int(Decimal(usable_total) // Decimal(cur_max_slots))
             stock_budget = raw_slot_budget
             real_cap_applied = False
-            budget_locked = bool(isinstance(alloc_raw, dict) and alloc_raw.get("date") == today_str)
+            budget_locked = bool(
+                isinstance(alloc_raw, dict)
+                and alloc_raw.get("date") == today_str
+                and int(alloc_raw.get("max_slots") or 0) == cur_max_slots
+            )
         else:
             alloc_matches_policy = (
                 isinstance(alloc_raw, dict)
                 and alloc_raw.get("date") == today_str
                 and str(alloc_raw.get("profile") or "") == self._active_profile
-                and int(alloc_raw.get("max_slots") or 0) == MAX_BUY_SLOTS
+                and int(alloc_raw.get("max_slots") or 0) == cur_max_slots
                 and abs(float(alloc_raw.get("usable_cash_ratio") or 0.0) - USABLE_CASH_RATIO) < 0.001
                 and parse_signed_int(alloc_raw.get("total_deposit")) > 0
             )
@@ -5640,7 +5667,7 @@ class ControllerService:
                 base_capital = parse_signed_int(alloc_raw.get("total_deposit"))
                 usable_total = int(Decimal(base_capital) * Decimal(str(USABLE_CASH_RATIO)))
                 reserve_cash_amount = max(0, base_capital - usable_total)
-                raw_slot_budget = int(Decimal(usable_total) // Decimal(MAX_BUY_SLOTS))
+                raw_slot_budget = int(Decimal(usable_total) // Decimal(cur_max_slots))
                 budget_locked = True
             else:
                 fallback_dep = (
@@ -5651,7 +5678,7 @@ class ControllerService:
                 base_capital = (live_deposit + bot_held_buy_amount) if (live_deposit > 0 or bot_held_buy_amount > 0) else fallback_dep
                 usable_total = int(Decimal(base_capital) * Decimal(str(USABLE_CASH_RATIO))) if base_capital > 0 else 0
                 reserve_cash_amount = max(0, base_capital - usable_total)
-                raw_slot_budget = int(Decimal(usable_total) // Decimal(MAX_BUY_SLOTS)) if usable_total > 0 else 0
+                raw_slot_budget = int(Decimal(usable_total) // Decimal(cur_max_slots)) if usable_total > 0 else 0
                 budget_locked = False
 
             orderable_display = live_deposit
@@ -5663,7 +5690,11 @@ class ControllerService:
 
         b1_budget = int(Decimal(stock_budget) * Decimal(str(BUY_WEIGHT_B1)))
         b2_budget = int(Decimal(stock_budget) * Decimal(str(BUY_WEIGHT_B2)))
+        n1_budget = int(Decimal(stock_budget) * Decimal("0.33"))
+        n2_budget = int(Decimal(stock_budget) * Decimal("0.33"))
+        n3_budget = int(Decimal(stock_budget) * Decimal("0.34"))
         reserve_budget = max(0, stock_budget - b1_budget - b2_budget)
+        slot_pct = round((USABLE_CASH_RATIO * 100.0) / cur_max_slots, 2)
 
         refreshed_at = self._last_watchlist_refresh_at
         active_st_path = get_active_state_path(is_test_mode)
@@ -5736,6 +5767,7 @@ class ControllerService:
                 "profile": self._active_profile,
                 "mode": self._active_mode,
                 "real_max_per_stock_krw": self._real_max_per_stock_krw,
+                "max_slots": cur_max_slots,
                 "nxt_enabled": self._nxt_enabled,
                 "nxt_premarket_ref_high_enabled": self._nxt_premarket_ref_high_enabled,
                 "pyramid_mode_enabled": self._pyramid_mode_enabled,
@@ -5757,7 +5789,8 @@ class ControllerService:
                 "reserve_ratio_pct": int(round(RESERVE_CASH_RATIO * 100)),
                 "usable_total": usable_total,
                 "usable_ratio_pct": int(round(USABLE_CASH_RATIO * 100)),
-                "max_slots": MAX_BUY_SLOTS,
+                "max_slots": cur_max_slots,
+                "slot_pct": slot_pct,
                 "used_slots": used_slots,
                 "slots_full": slots_full,
                 "active_count": target_n,
@@ -5769,6 +5802,9 @@ class ControllerService:
                 "stock_budget": stock_budget,
                 "b1_budget": b1_budget,
                 "b2_budget": b2_budget,
+                "n1_budget": n1_budget,
+                "n2_budget": n2_budget,
+                "n3_budget": n3_budget,
                 "reserve_budget": reserve_budget,
                 "locked_today": budget_locked,
                 "real_cap_applied": real_cap_applied,

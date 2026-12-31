@@ -43,16 +43,81 @@ ALLOWED_PROFILES: dict[str, str] = {
     "모의계좌": "demo",
     "실전계좌": "real",
 }
+DEFAULT_MAX_BUY_SLOTS = 4
+MIN_MAX_BUY_SLOTS = 1
+MAX_MAX_BUY_SLOTS = 10
+STATE_FILE_PATH = BASE_DIR / "fzone_state.json"
+TEST_STATE_FILE_PATH = BASE_DIR / "fzone_state_test.json"
+
 DEFAULT_TRADING_CONFIG: dict[str, Any] = {
     "profile": "실전계좌",
     "mode": "real",
     "real_max_per_stock_krw": 0,
+    "max_slots": DEFAULT_MAX_BUY_SLOTS,
     "nxt_enabled": True,
     "nxt_premarket_ref_high_enabled": False,
     "pyramid_mode_enabled": False,
     "jzone_enabled": True,
     "nzone_enabled": True,
 }
+
+
+def normalize_max_slots(raw_value: Any, default: int = DEFAULT_MAX_BUY_SLOTS) -> int:
+    """최대 통합 매수 슬롯 수(1~10 정수, 기본 4)를 안전하게 정규화합니다."""
+    if raw_value in (None, ""):
+        return default
+    try:
+        val = int(raw_value)
+    except (TypeError, ValueError):
+        return default
+    if val < MIN_MAX_BUY_SLOTS:
+        return MIN_MAX_BUY_SLOTS
+    if val > MAX_MAX_BUY_SLOTS:
+        return MAX_MAX_BUY_SLOTS
+    return val
+
+
+def _read_max_slots_from_state_file(state_path: Path) -> int | None:
+    if not state_path.exists():
+        return None
+    try:
+        raw = json.loads(state_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(raw, dict):
+            return None
+        settings_raw = raw.get("_settings")
+        if isinstance(settings_raw, dict) and settings_raw.get("max_slots") is not None:
+            return normalize_max_slots(settings_raw.get("max_slots"))
+        if raw.get("max_slots") is not None:
+            return normalize_max_slots(raw.get("max_slots"))
+    except Exception:
+        return None
+    return None
+
+
+def _persist_max_slots_to_state_files(max_slots: int) -> None:
+    """사용자 설정 max_slots를 fzone_state.json(및 존재하는 fzone_state_test.json)에 영구 동기화합니다."""
+    slots = normalize_max_slots(max_slots)
+    targets = [STATE_FILE_PATH]
+    if TEST_STATE_FILE_PATH.exists():
+        targets.append(TEST_STATE_FILE_PATH)
+    for st_path in targets:
+        try:
+            if st_path.exists():
+                raw = json.loads(st_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(raw, dict):
+                    raw = {}
+            else:
+                raw = {}
+            settings_obj = raw.get("_settings")
+            if not isinstance(settings_obj, dict):
+                settings_obj = {}
+            settings_obj["max_slots"] = slots
+            raw["_settings"] = settings_obj
+            tmp = st_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(st_path)
+        except Exception as exc:
+            logger.warning("상태 파일(%s) max_slots 동기화 오류: %s", st_path.name, exc)
 
 # 거래 시간대 상수 (KST)
 NXT_PRE_START = dt_time(8, 0, 0)
@@ -161,12 +226,14 @@ def is_nxt_window_timestamp(raw_tm: Any) -> bool:
 
 
 def load_trading_config() -> dict[str, Any]:
-    """공유 계좌 프로필(기본 실전계좌) 및 실전 1종목 최대 매수 한도를 로드합니다."""
+    """공유 계좌 프로필(기본 실전계좌), 최대 매수 슬롯(1~10), 실전 1종목 최대 매수 한도를 로드합니다."""
     cfg = dict(DEFAULT_TRADING_CONFIG)
+    has_file_max_slots = False
     if TRADING_CONFIG_PATH.exists():
         try:
             raw = json.loads(TRADING_CONFIG_PATH.read_text(encoding="utf-8-sig"))
             if isinstance(raw, dict):
+                has_file_max_slots = raw.get("max_slots") is not None
                 cfg.update(raw)
         except Exception as exc:
             logger.warning("fzone_trading_config.json 읽기 오류(기본 실전계좌 유지): %s", exc)
@@ -183,10 +250,16 @@ def load_trading_config() -> dict[str, Any]:
             real_cap = 0 if parsed_cap <= 0 else parsed_cap
     except (TypeError, ValueError):
         real_cap = 0
+    if has_file_max_slots:
+        max_slots = normalize_max_slots(cfg.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
+    else:
+        state_slots = _read_max_slots_from_state_file(STATE_FILE_PATH)
+        max_slots = state_slots if state_slots is not None else DEFAULT_MAX_BUY_SLOTS
     return {
         "profile": profile,
         "mode": mode,
         "real_max_per_stock_krw": real_cap,
+        "max_slots": max_slots,
         "nxt_enabled": bool(cfg.get("nxt_enabled", True)),
         "nxt_premarket_ref_high_enabled": bool(cfg.get("nxt_premarket_ref_high_enabled", False)),
         "pyramid_mode_enabled": bool(cfg.get("pyramid_mode_enabled", False)),
@@ -199,6 +272,7 @@ def save_trading_config(
     *,
     profile: str,
     real_max_per_stock_krw: int,
+    max_slots: int | None = None,
     nxt_enabled: bool = True,
     nxt_premarket_ref_high_enabled: bool = False,
     pyramid_mode_enabled: bool | None = None,
@@ -210,7 +284,23 @@ def save_trading_config(
     cap = int(real_max_per_stock_krw or 0)
     if cap < 0:
         raise ValueError("실전 1종목 최대 매수 한도는 0원(제한 없음) 또는 양의 금액이어야 합니다.")
-    existing_cfg = load_trading_config() if (pyramid_mode_enabled is None or jzone_enabled is None or nzone_enabled is None) else {}
+    need_existing = (
+        max_slots is None
+        or pyramid_mode_enabled is None
+        or jzone_enabled is None
+        or nzone_enabled is None
+    )
+    existing_cfg = load_trading_config() if need_existing else {}
+    if max_slots is None:
+        eff_max_slots = normalize_max_slots(existing_cfg.get("max_slots"), DEFAULT_MAX_BUY_SLOTS)
+    else:
+        try:
+            parsed_slots = int(max_slots)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("최대 매수 슬롯 수는 1~10 사이의 정수여야 합니다.") from exc
+        if parsed_slots < MIN_MAX_BUY_SLOTS or parsed_slots > MAX_MAX_BUY_SLOTS:
+            raise ValueError(f"최대 매수 슬롯 수는 {MIN_MAX_BUY_SLOTS}~{MAX_MAX_BUY_SLOTS} 사이의 정수여야 합니다.")
+        eff_max_slots = parsed_slots
     eff_pyramid = bool(existing_cfg.get("pyramid_mode_enabled", False)) if pyramid_mode_enabled is None else bool(pyramid_mode_enabled)
     eff_jzone = bool(existing_cfg.get("jzone_enabled", True)) if jzone_enabled is None else bool(jzone_enabled)
     eff_nzone = bool(existing_cfg.get("nzone_enabled", True)) if nzone_enabled is None else bool(nzone_enabled)
@@ -218,6 +308,7 @@ def save_trading_config(
         "profile": profile,
         "mode": ALLOWED_PROFILES[profile],
         "real_max_per_stock_krw": cap,
+        "max_slots": eff_max_slots,
         "nxt_enabled": bool(nxt_enabled),
         "nxt_premarket_ref_high_enabled": bool(nxt_premarket_ref_high_enabled),
         "pyramid_mode_enabled": eff_pyramid,
@@ -228,6 +319,7 @@ def save_trading_config(
     tmp = TRADING_CONFIG_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(TRADING_CONFIG_PATH)
+    _persist_max_slots_to_state_files(eff_max_slots)
     return payload
 
 
