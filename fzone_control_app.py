@@ -51,7 +51,10 @@ from realtime_hub import (
     ALLOWED_PROFILES,
     RealtimeQuoteHub,
     RealtimeTick,
+    get_krx_holiday_reason,
     get_market_session,
+    is_krx_business_day,
+    is_krx_holiday,
     is_nxt_trade_timestamp,
     load_trading_config,
     save_trading_config,
@@ -102,7 +105,7 @@ WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
 
 USABLE_CASH_RATIO = 0.95
 RESERVE_CASH_RATIO = 0.05
-MAX_BUY_SLOTS = 5
+MAX_BUY_SLOTS = 4
 TEST_VIRTUAL_CAPITAL_KRW = 10_000_000  # 연습 모드(TEST_MODE=True) 전용 가상 기준 자금 (1,000만 원)
 BUY_WEIGHT_B1 = 0.45
 BUY_WEIGHT_B2 = 0.45
@@ -551,7 +554,7 @@ def add_business_days(base_date: date, business_days: int) -> date:
     remaining = business_days
     while remaining > 0:
         current += timedelta(days=1)
-        if current.weekday() < 5:
+        if is_krx_business_day(current):
             remaining -= 1
     return current
 
@@ -571,7 +574,7 @@ def count_elapsed_business_days(confirmed_date_str: str, today_date: date) -> in
     count = 0
     cursor = confirmed_dt + timedelta(days=1)
     while cursor <= today_date:
-        if cursor.weekday() < 5:
+        if is_krx_business_day(cursor):
             count += 1
         cursor += timedelta(days=1)
     return count
@@ -821,7 +824,7 @@ def compute_intraday_trading_value_threshold(
     - 장전(09:00 이전): 최소 하한선 20% 적용
     """
     base = max(0.0, float(base_min_eok))
-    if trigger == "scheduled" or now_dt.weekday() >= 5 or now_dt.time() >= dt_time(15, 30):
+    if trigger == "scheduled" or is_krx_holiday(now_dt.date()) or now_dt.time() >= dt_time(15, 30):
         eff = round(base, 1)
         return {
             "base_min_eok": round(base, 1),
@@ -1907,14 +1910,15 @@ class ControllerService:
             except Exception as exc:
                 logger.warning("초기 실전계좌 잔액 동기화 실패: %s", exc)
             try:
-                await self.refresh_watchlist_prices(auto=True)
+                if is_krx_business_day(now_kst().date()):
+                    await self.refresh_watchlist_prices(auto=True)
             except Exception as exc:
                 logger.warning("초기 관심종목 자동 동기화 실패: %s", exc)
 
             # 09:00 이후 컨트롤러를 늦게 켠 경우에도 당일 신규상장주 자동 등록 이력이 없으면 서버 시작 시 1회 보완 실행
             try:
                 boot_dt = now_kst()
-                if boot_dt.weekday() < 5 and (boot_dt.hour, boot_dt.minute) >= (9, 0) and self.dashboard is not None:
+                if is_krx_business_day(boot_dt.date()) and (boot_dt.hour, boot_dt.minute) >= (9, 0) and self.dashboard is not None:
                     dcfg = load_dashboard_config()
                     ipo_sync = dcfg.get("ipo_auto_sync") or {}
                     boot_today = boot_dt.date().strftime("%Y-%m-%d")
@@ -1936,7 +1940,7 @@ class ControllerService:
                 self._broadcast_sse("status", {"realtime": self._realtime_hub.get_status()})
 
                 now_dt = now_kst()
-                if now_dt.weekday() >= 5:
+                if is_krx_holiday(now_dt.date()):
                     continue
                 hm = (now_dt.hour, now_dt.minute)
                 hub_status = self._realtime_hub.get_status()
@@ -1987,7 +1991,7 @@ class ControllerService:
         완전히 분리된 실행 이력으로 각각 독립 실행합니다.
         - 15:35 이후 컨트롤러가 켜져 있거나 16:00 전까지 재시작된 경우 미실행 존만 1회 보완 실행합니다.
         """
-        if now_dt.weekday() >= 5:
+        if is_krx_holiday(now_dt.date()):
             return
         hm = (now_dt.hour, now_dt.minute)
         today_str = now_dt.date().strftime("%Y-%m-%d")
@@ -5589,7 +5593,7 @@ class ControllerService:
                 }
             )
 
-        # 예산 배분 요약 계산: 예비비 5% 제외 + 95% 5등분 선착순 통합 5슬롯 (종목당 19.0% 고정, J존 + N존 공유!)
+        # 예산 배분 요약 계산: 예비비 5% 제외 + 95% 4등분 선착순 통합 4슬롯 (종목당 23.75% 고정, J존 + N존 공유!)
         is_test_mode = read_test_mode_flag()
         live_deposit = int(self._account_cache.get("deposit") or 0) if self._account_cache else 0
         bot_held_slots: set[str] = set()

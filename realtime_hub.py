@@ -29,7 +29,7 @@ import subprocess
 import threading
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -231,6 +231,157 @@ def save_trading_config(
     return payload
 
 
+# ==============================================================================
+# 한국 증시(KRX) 휴장일 판별 유틸리티 (주말 · 법정 공휴일 · 대체공휴일 · 근로자의 날 · 연말 휴장일)
+# ==============================================================================
+KRX_FIXED_ANNUAL_HOLIDAYS: dict[tuple[int, int], str] = {
+    (1, 1): "신정",
+    (3, 1): "삼일절",
+    (5, 1): "근로자의 날",
+    (5, 5): "어린이날",
+    (6, 6): "현충일",
+    (8, 15): "광복절",
+    (10, 3): "개천절",
+    (10, 9): "한글날",
+    (12, 25): "성탄절",
+    (12, 31): "연말 휴장일",
+}
+
+# 음력 공휴일 · 대체공휴일 · 선거일 · 임시공휴일 (KRX 휴장일 테이블: 2025~2030)
+KRX_HOLIDAYS_BY_DATE: dict[str, str] = {
+    # 2025
+    "2025-01-27": "설날 임시공휴일",
+    "2025-01-28": "설날 연휴",
+    "2025-01-29": "설날",
+    "2025-01-30": "설날 연휴",
+    "2025-03-03": "삼일절 대체공휴일",
+    "2025-05-06": "부처님오신날·어린이날 대체공휴일",
+    "2025-06-03": "대통령 선거일",
+    "2025-10-05": "추석 연휴",
+    "2025-10-06": "추석",
+    "2025-10-07": "추석 연휴",
+    "2025-10-08": "추석 대체공휴일",
+    # 2026
+    "2026-02-16": "설날 연휴",
+    "2026-02-17": "설날",
+    "2026-02-18": "설날 연휴",
+    "2026-03-02": "삼일절 대체공휴일",
+    "2026-05-24": "부처님오신날",
+    "2026-05-25": "부처님오신날 대체공휴일",
+    "2026-06-03": "전국동시지방선거일",
+    "2026-08-17": "광복절 대체공휴일",
+    "2026-09-24": "추석 연휴",
+    "2026-09-25": "추석",
+    "2026-09-26": "추석 연휴",
+    "2026-10-05": "개천절 대체공휴일",
+    # 2027
+    "2027-02-06": "설날 연휴",
+    "2027-02-07": "설날",
+    "2027-02-08": "설날 연휴",
+    "2027-02-09": "설날 대체공휴일",
+    "2027-05-13": "부처님오신날",
+    "2027-08-16": "광복절 대체공휴일",
+    "2027-09-14": "추석 연휴",
+    "2027-09-15": "추석",
+    "2027-09-16": "추석 연휴",
+    "2027-10-04": "개천절 대체공휴일",
+    "2027-10-11": "한글날 대체공휴일",
+    "2027-12-27": "성탄절 대체공휴일",
+    # 2028
+    "2028-01-26": "설날 연휴",
+    "2028-01-27": "설날",
+    "2028-01-28": "설날 연휴",
+    "2028-04-12": "국회의원 선거일",
+    "2028-05-02": "부처님오신날",
+    "2028-10-02": "추석 연휴",
+    "2028-10-03": "추석·개천절",
+    "2028-10-04": "추석 연휴",
+    "2028-10-05": "추석 대체공휴일",
+    # 2029
+    "2029-02-12": "설날 연휴",
+    "2029-02-13": "설날",
+    "2029-02-14": "설날 연휴",
+    "2029-05-07": "어린이날 대체공휴일",
+    "2029-05-20": "부처님오신날",
+    "2029-05-21": "부처님오신날 대체공휴일",
+    "2029-09-21": "추석 연휴",
+    "2029-09-22": "추석",
+    "2029-09-23": "추석 연휴",
+    "2029-09-24": "추석 대체공휴일",
+    # 2030
+    "2030-02-02": "설날 연휴",
+    "2030-02-03": "설날",
+    "2030-02-04": "설날 연휴",
+    "2030-02-05": "설날 대체공휴일",
+    "2030-05-06": "어린이날 대체공휴일",
+    "2030-05-09": "부처님오신날",
+    "2030-06-05": "전국동시지방선거일",
+    "2030-09-11": "추석 연휴",
+    "2030-09-12": "추석",
+    "2030-09-13": "추석 연휴",
+}
+
+_OPTIONAL_KR_HOLIDAYS_CACHE: dict[int, Any] = {}
+
+
+def _get_optional_kr_holidays(year: int) -> Any:
+    """선택적으로 holidays 라이브러리가 설치된 경우 한국 공휴일 객체를 캐싱해 보조 판별에 활용합니다."""
+    if year in _OPTIONAL_KR_HOLIDAYS_CACHE:
+        return _OPTIONAL_KR_HOLIDAYS_CACHE[year]
+    try:
+        import holidays as _holidays_pkg  # type: ignore
+
+        kr_cal = _holidays_pkg.KR(years=year)
+    except Exception:
+        kr_cal = None
+    _OPTIONAL_KR_HOLIDAYS_CACHE[year] = kr_cal
+    return kr_cal
+
+
+def get_krx_holiday_reason(target: date | datetime | None = None) -> str:
+    """
+    주어진 날짜가 한국 증시(KRX) 휴장일이면 휴장 사유 문자열을, 개장일(영업일)이면 빈 문자열을 반환합니다.
+    - 주말(토·일)
+    - 매년 고정 휴장일(신정 1/1, 삼일절 3/1, 근로자의 날 5/1, 어린이날 5/5, 현충일 6/6,
+      광복절 8/15, 개천절 10/3, 한글날 10/9, 성탄절 12/25, 연말 휴장일 12/31)
+    - 음력 공휴일·대체공휴일·선거일·임시공휴일 (2025~2030 KRX 테이블 + 선택적 holidays.KR 보조)
+    """
+    if target is None:
+        d = now_kst().date()
+    elif isinstance(target, datetime):
+        d = target.date()
+    else:
+        d = target
+
+    if d.weekday() >= 5:
+        return "주말"
+
+    fixed_name = KRX_FIXED_ANNUAL_HOLIDAYS.get((d.month, d.day))
+    if fixed_name:
+        return fixed_name
+
+    iso = d.strftime("%Y-%m-%d")
+    table_name = KRX_HOLIDAYS_BY_DATE.get(iso)
+    if table_name:
+        return table_name
+
+    kr_cal = _get_optional_kr_holidays(d.year)
+    if kr_cal is not None and d in kr_cal:
+        return str(kr_cal.get(d) or "법정 공휴일")
+
+    return ""
+
+
+def is_krx_holiday(target: date | datetime | None = None) -> bool:
+    """주어진 날짜가 한국 증시(KRX) 휴장일(주말·공휴일·근로자의 날·연말 휴장일)인지 반환합니다."""
+    return bool(get_krx_holiday_reason(target))
+
+
+def is_krx_business_day(target: date | datetime | None = None) -> bool:
+    """주어진 날짜가 한국 증시(KRX) 정상 영업일(개장일)인지 반환합니다."""
+    return not is_krx_holiday(target)
+
+
 @dataclass(frozen=True)
 class MarketSessionInfo:
     session: str        # "KRX_REGULAR" | "NXT_PRE" | "NXT_AFTER" | "CLOSED"
@@ -249,8 +400,10 @@ def get_market_session(
 ) -> MarketSessionInfo:
     """현재 시각과 모드(demo/real)·NXT 사용 여부에 따라 KRX 정규장 / NXT 프리·애프터마켓 세션을 판별합니다."""
     dt = current_dt or now_kst()
-    if dt.weekday() >= 5:
-        return MarketSessionInfo("CLOSED", "KRX", False, False, "market", "주말 휴장")
+    holiday_reason = get_krx_holiday_reason(dt.date())
+    if holiday_reason:
+        lbl = "주말 휴장" if holiday_reason == "주말" else f"휴장일({holiday_reason})"
+        return MarketSessionInfo("CLOSED", "KRX", False, False, "market", lbl)
 
     t = dt.time()
     if KRX_OPEN <= t <= KRX_CLOSE:

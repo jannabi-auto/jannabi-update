@@ -808,8 +808,8 @@
     if (els.realModeBannerSub) {
       els.realModeBannerSub.textContent =
         cap > 0
-          ? "(min(1슬롯 19.0% 예산, 최대 한도) 적용 · 선착순 통합 5슬롯 · 예비비 5% 유보)"
-          : "(예비비 5% 제외 · 선착순 통합 5슬롯 기준 95% ÷ 5 · 종목당 19.0%)";
+          ? "(min(1슬롯 23.75% 예산, 최대 한도) 적용 · 선착순 통합 4슬롯 · 예비비 5% 유보)"
+          : "(예비비 5% 제외 · 선착순 통합 4슬롯 기준 95% ÷ 4 · 종목당 23.75%)";
     }
     document.title = isReal ? "🔴 🐵 잔나비" : "🐵 잔나비";
 
@@ -1198,7 +1198,7 @@
     // 연습 모드(TEST_MODE ON) 가상 보유 현황 요약 vs 실전계좌 현황 전환 표시
     renderVirtualPortfolio(data.virtual_portfolio, { testMode });
 
-    // 예산 요약 (예비비 5% 제외 + 95% ÷ 5 선착순 통합 5슬롯 고정 — J존·N존 통합 공유, 수정 불가)
+    // 예산 요약 (예비비 5% 제외 + 95% ÷ 4 선착순 통합 4슬롯 고정 — J존·N존 통합 공유, 수정 불가)
     const b = data.budget || {};
     const rowsForHold = Array.isArray(data.watchlist) ? data.watchlist : [];
     const nRowsForHold = Array.isArray(data.nzone_watchlist) ? data.nzone_watchlist : [];
@@ -1226,7 +1226,7 @@
             : (ordDep > 0 || heldBuy > 0 ? ordDep + heldBuy : Number(b.total_deposit || 0))
         );
 
-    const maxSlots = 5;
+    const maxSlots = 4;
     const usableTotal = baseCap > 0 ? Math.floor(baseCap * 0.95) : 0;
     const resCash = baseCap > 0 ? Math.max(0, baseCap - usableTotal) : 0;
     const resPct = 5;
@@ -1236,6 +1236,8 @@
     const slotBudget = realCapApplied ? realCapVal : rawSlotBudget;
     const b1Budget = Math.floor(slotBudget * 0.45);
     const b2Budget = Math.floor(slotBudget * 0.45);
+    const n1Budget = Math.floor(slotBudget * 0.33);
+    const n3Budget = Math.floor(slotBudget * 0.34);
     const reserveBudget = Math.max(0, slotBudget - b1Budget - b2Budget);
 
     const usedSlots = b.used_slots != null ? Number(b.used_slots) : inferredUsedSlots;
@@ -1245,7 +1247,7 @@
       : `${usedSlots} / ${maxSlots} 사용 중`;
 
     if (els.budgetSlotPctTag) {
-      els.budgetSlotPctTag.textContent = "95% ÷ 5 · 종목당 19.0%";
+      els.budgetSlotPctTag.textContent = "슬롯당 23.75%";
     }
     if (els.slotProgressBar) {
       let segs = "";
@@ -1302,8 +1304,8 @@
     els.budgetPerStock.textContent = slotBudget > 0 ? fmtWon(slotBudget) : "-";
     els.budgetBreakdown.textContent =
       slotBudget > 0
-        ? `선착순 통합 5슬롯 기준 (95% ÷ 5 · 종목당 19.0%) · J1 ${fmtWon(b1Budget)} / J2 ${fmtWon(b2Budget)}`
-        : "선착순 통합 5슬롯 기준 (95% ÷ 5 · 종목당 19.0%)";
+        ? `선착순 통합 4슬롯 (95% ÷ 4 · 23.75%) · J ${fmtWon(b1Budget)}/${fmtWon(b2Budget)} · N ${fmtWon(n1Budget)}/${fmtWon(n1Budget)}/${fmtWon(n3Budget)}`
+        : "선착순 통합 4슬롯 기준 (95% ÷ 4 · 종목당 23.75%)";
 
     updateOpsSummaryBar();
     updateHeroRealizedKpi(data);

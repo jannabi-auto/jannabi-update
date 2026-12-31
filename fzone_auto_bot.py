@@ -64,7 +64,10 @@ from realtime_hub import (
     MarketSessionInfo,
     RealtimeQuoteHub,
     RealtimeTick,
+    get_krx_holiday_reason,
     get_market_session,
+    is_krx_business_day,
+    is_krx_holiday,
     is_nxt_trade_timestamp,
     load_trading_config,
 )
@@ -86,7 +89,7 @@ EXCHANGE: str = "KRX"                     # 국내 거래소 구분 ("KRX")
 
 USABLE_CASH_RATIO: float = 0.95           # 기준 자금 중 사용 가능 비율 (95%, 예비비 5% 유보)
 RESERVE_CASH_RATIO: float = 0.05          # 계좌 예비비 유보 비율 (5%, 매매 미사용)
-MAX_BUY_SLOTS: int = 5                    # 선착순 통합 최대 동시 보유(매수) 슬롯 수 (고정 5종목, 종목당 19.0%, 수정 불가)
+MAX_BUY_SLOTS: int = 4                    # 선착순 통합 최대 동시 보유(매수) 슬롯 수 (고정 4종목, 종목당 23.75%, 수정 불가)
 TEST_VIRTUAL_CAPITAL_KRW: int = 10_000_000  # 연습 모드(TEST_MODE=True) 전용 가상 기준 자금 (1,000만 원)
 FALLBACK_TOTAL_CASH: int | None = None    # 예수금 조회 실패 시 대체 금액(원). None이면 신규 매수 안전 중단
 BUY_WEIGHTS: dict[str, float] = {         # 슬롯 예산 내 분할 매수 비중 (합계 0.90, 슬롯 여유분 10% 유지)
@@ -418,7 +421,7 @@ class QuoteInfo:
 
 @dataclass
 class DailyAllocation:
-    """하루 시작 시 확정해 당일 동안 고정(잠금) 유지하는 선착순 통합 5슬롯(95% ÷ 5 · 종목당 19.0%) 예산 배분 정보."""
+    """하루 시작 시 확정해 당일 동안 고정(잠금) 유지하는 선착순 통합 4슬롯(95% ÷ 4 · 종목당 23.75%) 예산 배분 정보."""
 
     date: str
     total_deposit: int
@@ -639,10 +642,10 @@ def compute_daily_allocation(
     max_slots: int = MAX_BUY_SLOTS,
 ) -> DailyAllocation:
     """
-    예비비 5% 제외 + 95% 5등분 선착순 통합 5슬롯(종목당 19.0% 고정, 수정 불가) 예산 배분을 계산합니다.
+    예비비 5% 제외 + 95% 4등분 선착순 통합 4슬롯(종목당 23.75% 고정, 수정 불가) 예산 배분을 계산합니다.
     - 전체 기준 자금(total_deposit) = 주문가능 예수금 + 현재 봇 보유 종목 총 매입금액 (장 시작 시 고정)
     - 총 사용 가능 금액 = 전체 기준 자금 × 95% (예비비 5% 유보)
-    - 1슬롯 배정 예산 = 총 사용 가능 금액 ÷ 5 (관심종목 수 N 및 존 구분과 무관하게 19.0% 고정)
+    - 1슬롯 배정 예산 = 총 사용 가능 금액 ÷ 4 (관심종목 수 N 및 존 구분과 무관하게 23.75% 고정)
     - 실전 한도(real_max_per_stock_krw) > 0 이면 min(1슬롯 예산, 실전 한도) 적용, 0이면 1슬롯 예산 그대로 적용
     """
     slots = MAX_BUY_SLOTS
@@ -1036,7 +1039,7 @@ def ensure_default_watchlist() -> None:
     if WATCHLIST_PATH.exists():
         return
     prev_weekday = now_kst().date() - timedelta(days=1)
-    while prev_weekday.weekday() >= 5:
+    while is_krx_holiday(prev_weekday):
         prev_weekday -= timedelta(days=1)
     sample = [
         {
@@ -1531,12 +1534,12 @@ def format_date_kr(target_date: date) -> str:
 
 
 def add_business_days(base_date: date, business_days: int) -> date:
-    """주말(토·일)을 제외하고 지정한 영업일 수만큼 더한 날짜를 반환합니다."""
+    """주말(토·일)과 한국 증시(KRX) 휴장일을 제외하고 지정한 영업일 수만큼 더한 날짜를 반환합니다."""
     current = base_date
     remaining = business_days
     while remaining > 0:
         current += timedelta(days=1)
-        if current.weekday() < 5:
+        if is_krx_business_day(current):
             remaining -= 1
     return current
 
@@ -1557,7 +1560,7 @@ def get_watch_schedule(confirmed_date_str: str) -> tuple[date, date, date]:
 
 def count_elapsed_business_days(confirmed_date_str: str, today_date: date) -> int:
     """
-    확정일 이후 오늘까지 경과한 영업일 수(주말 토·일 제외)를 계산합니다.
+    확정일 이후 오늘까지 경과한 영업일 수(주말 및 KRX 휴장일 제외)를 계산합니다.
     - 확정일 당일 또는 이전: 0
     - 감시 시작일(확정일 다음 영업일): 1
     - 감시 3영업일차: 3
@@ -1569,7 +1572,7 @@ def count_elapsed_business_days(confirmed_date_str: str, today_date: date) -> in
     count = 0
     cursor = confirmed_dt + timedelta(days=1)
     while cursor <= today_date:
-        if cursor.weekday() < 5:
+        if is_krx_business_day(cursor):
             count += 1
         cursor += timedelta(days=1)
     return count
@@ -2236,9 +2239,9 @@ class FZoneAutoBot:
         expired_deleted_count: int = 0,
     ) -> None:
         """
-        예비비 5% 제외 + 95% 5등분 선착순 통합 5슬롯(종목당 19.0% 고정) 당일 예산을 확정·잠금합니다.
+        예비비 5% 제외 + 95% 4등분 선착순 통합 4슬롯(종목당 23.75% 고정) 당일 예산을 확정·잠금합니다.
         - TEST_MODE=True(연습 모드): 실계좌 예수금 대신 전용 가상 기준 자금 10,000,000원(1,000만 원)으로
-          95% ÷ 5 (1슬롯 1,900,000원 / J1 45% 855,000원 / J2 45% 855,000원) 배분을 계산하고
+          95% ÷ 4 (1슬롯 2,375,000원 / J1 45% 1,068,750원 / J2 45% 1,068,750원) 배분을 계산하고
           별도 상태 파일(fzone_state_test.json)에 완전 분리 저장합니다.
         - TEST_MODE=False(실제 주문 모드): 실제 계좌의 주문가능 예수금 + 실전 보유 매입금액으로 계산하고
           fzone_state.json에 저장합니다. (연습 모드 가상 데이터와 절대 섞이지 않음)
@@ -2306,7 +2309,7 @@ class FZoneAutoBot:
                 self.allocation.active_count = len(eligible_codes)
                 changed_meta = True
 
-            # 실전 한도(real_max_per_stock_krw) 변경 시 1슬롯 예산 재반영 (TEST_MODE에서는 가상 190만원 그대로 적용)
+            # 실전 한도(real_max_per_stock_krw) 변경 시 1슬롯 예산 재반영 (TEST_MODE에서는 가상 237.5만원 그대로 적용)
             raw_slot = int(Decimal(self.allocation.usable_total) // Decimal(MAX_BUY_SLOTS))
             expected_budget = (
                 min(raw_slot, REAL_MAX_PER_STOCK_KRW)
@@ -2407,8 +2410,8 @@ class FZoneAutoBot:
         pyramid_target_price: int = 0,
     ) -> bool:
         """
-        J존(J1 45% / J2 45%) 및 N존(N1 33% / N2 33% / N3 34%) 분할 매수를 선착순 통합 5슬롯(95% ÷ 5 · 종목당 19.0%) 고정 예산 기준으로 실행합니다.
-        - 신규 진입(J1 또는 N1, 미보유 상태): J존·N존 통합 최대 5슬롯 제한 + 원자적 슬롯 예약(_slot_lock) 적용.
+        J존(J1 45% / J2 45%) 및 N존(N1 33% / N2 33% / N3 34%) 분할 매수를 선착순 통합 4슬롯(95% ÷ 4 · 종목당 23.75%) 고정 예산 기준으로 실행합니다.
+        - 신규 진입(J1 또는 N1, 미보유 상태): J존·N존 통합 최대 4슬롯 제한 + 원자적 슬롯 예약(_slot_lock) 적용.
         - 보유 종목 추가 매수(J2 또는 N2/N3): 기존 슬롯 내 추가 매수이므로 3/3 만석이어도 정상 허용.
         - 매수 직전 실제 주문가능 예수금에서 예비비 5% 유보 후 가용액을 초과하지 않도록 안전 가드 적용.
         """
@@ -2463,7 +2466,7 @@ class FZoneAutoBot:
             )
             return False
 
-        # 1) 선착순 통합 5슬롯 제한 (J존 + N존 공유, 1차 신규 진입 J1/N1 시에만 슬롯 카운트 적용)
+        # 1) 선착순 통합 4슬롯 제한 (J존 + N존 공유, 1차 신규 진입 J1/N1 시에만 슬롯 카운트 적용)
         is_new_slot_entry = (stage in ("B1", "N1") and state.holding_qty <= 0)
         slot_reserved = False
         if is_new_slot_entry:
@@ -2473,8 +2476,8 @@ class FZoneAutoBot:
                     if skey not in self._slot_full_logged:
                         self._slot_full_logged.add(skey)
                         log(
-                            f"{zone_tag}[슬롯마감] {state.name}({state.code}): {stage_label} 도달했으나 "
-                            f"J·N 통합 최대 {MAX_BUY_SLOTS}종목 보유 중({len(occupied)}/{MAX_BUY_SLOTS})으로 신규 진입 스킵",
+                            f"{zone_tag}[슬롯마감] 통합 {len(occupied)}/{MAX_BUY_SLOTS} 만석으로 신규 진입 스킵 "
+                            f"({state.name}({state.code}) {stage_label})",
                             level="WARN",
                         )
                     self._notify_test_signal_once(
@@ -2484,7 +2487,7 @@ class FZoneAutoBot:
                         current_price=quote.current_price,
                         target_price=target_price,
                         today_str=today_str,
-                        detail=f"J·N 통합 최대 {MAX_BUY_SLOTS}슬롯 마감({len(occupied)}/{MAX_BUY_SLOTS}) — 신규 진입 생략",
+                        detail=f"통합 {len(occupied)}/{MAX_BUY_SLOTS} 만석 — 신규 진입 생략",
                     )
                     return False
                 self._buying_slots.add(skey)
@@ -2924,7 +2927,7 @@ class FZoneAutoBot:
                     self._slot_full_logged.clear()
                     log(
                         f"[슬롯회전] {state.name}({state.code}) 전량 청산 완료 -> "
-                        f"현재 매수 슬롯 {occ_cnt}/{MAX_BUY_SLOTS} (신규 J1 선착순 진입 가능)",
+                        f"현재 매수 슬롯 {occ_cnt}/{MAX_BUY_SLOTS} (신규 J1/N1 선착순 진입 가능)",
                         level="INFO",
                     )
         return True
@@ -3119,12 +3122,14 @@ class FZoneAutoBot:
 
     def on_realtime_tick(self, tick: RealtimeTick) -> None:
         """realtime_hub.py에서 실시간 체결(0B) 또는 REST 폴백 시세가 수신되는 즉시 J존·N존 매매 조건을 판정합니다."""
+        now_dt = now_kst()
+        if is_krx_holiday(now_dt.date()):
+            return
         with self._state_lock:
             j_entry = self._eligible_map.get(tick.code)
             n_entry = self._nzone_eligible_map.get(tick.code)
         if j_entry is None and n_entry is None:
             return
-        now_dt = now_kst()
         if j_entry is not None:
             item, elapsed_days = j_entry
             quote = QuoteInfo(
@@ -3165,6 +3170,8 @@ class FZoneAutoBot:
         source_tag: str = "rest",
     ) -> float:
         """수신된 시세(quote)로 J존 갱신·익절·본절청산·손절·분할매수를 즉각 판정합니다 (종목별 in_flight Lock 적용)."""
+        if is_krx_holiday(current_dt.date()):
+            return 0.0
         code = item.code
         reload_trading_config_if_changed()
         tp1_rate, tp2_rate, tp3_rate, tp1_lbl, tp2_lbl, tp3_lbl = get_active_tp_rates()
@@ -3609,6 +3616,8 @@ class FZoneAutoBot:
         - 분할 익절: 합산 평단가 +5.0%(50%) / +6.0%(25%) / +7.0%(잔여전량), 1차 익절 후 N2/N3 중단 및 평단가 본절 청산
         - 일봉 20선 이탈 청산(15:15~15:20), NXT 프리/애프터마켓 여유 지정가(±1.5%) 지원
         """
+        if is_krx_holiday(current_dt.date()):
+            return 0.0
         code = item.code
         skey = make_state_key(code, "N")
         reload_trading_config_if_changed()
@@ -3878,6 +3887,12 @@ class FZoneAutoBot:
             current_dt = now_kst()
             today_date = current_dt.date()
             today_str = today_date.strftime("%Y-%m-%d")
+            holiday_reason = get_krx_holiday_reason(today_date)
+            if holiday_reason:
+                log(
+                    f"[휴장일] {today_str}은 한국 증시 휴장일로 자동매매 감시를 대기합니다. (사유: {holiday_reason})"
+                )
+                return
             watchlist = load_watchlist()
             eligible_buy, hold_only, scheduled_next, deleted_count = self.classify_watchlist_eligibility(
                 watchlist, today_date
@@ -3924,12 +3939,27 @@ class FZoneAutoBot:
         is_first_loop = True
         hub_started = False
         last_scheduled_log_date = ""
+        last_holiday_log_date = ""
         try:
             while True:
                 reload_trading_config_if_changed()
                 current_dt = now_kst()
                 today_date = current_dt.date()
                 today_str = today_date.strftime("%Y-%m-%d")
+
+                # 한국 증시(KRX) 휴장일(주말·법정공휴일·대체공휴일·근로자의 날·연말 휴장일) 완전 차단 (실전·TEST_MODE 공통)
+                holiday_reason = get_krx_holiday_reason(today_date)
+                if holiday_reason:
+                    with self._state_lock:
+                        self._eligible_map = {}
+                        self._nzone_eligible_map = {}
+                    if last_holiday_log_date != today_str:
+                        last_holiday_log_date = today_str
+                        log(
+                            f"[휴장일] {today_str}은 한국 증시 휴장일로 자동매매 감시를 대기합니다. (사유: {holiday_reason})"
+                        )
+                    time.sleep(30.0)
+                    continue
 
                 try:
                     watchlist = load_watchlist()
@@ -4035,8 +4065,8 @@ class FZoneAutoBot:
                             except Exception as exc:
                                 log(f"[N존 20선 점검 오류] {item.name}({item.code}): {exc}", level="WARN")
 
-                # 장 마감 일일 요약 텔레그램 알림 (평일 15:35 이후 1일 1회, 컨트롤러와 중복 방지)
-                if current_dt.weekday() < 5 and dt_time(15, 35, 0) <= cur_time <= dt_time(20, 0, 0):
+                # 장 마감 일일 요약 텔레그램 알림 (KRX 영업일 15:35 이후 1일 1회, 컨트롤러와 중복 방지)
+                if is_krx_business_day(today_date) and dt_time(15, 35, 0) <= cur_time <= dt_time(20, 0, 0):
                     tg_cfg = load_telegram_config()
                     if tg_cfg.get("enabled") and tg_cfg.get("last_daily_summary_date") != today_str:
                         if mark_daily_summary_sent(today_str):
