@@ -1,0 +1,31 @@
+# 민감 정보 · 개인 설정 · 로그 · 가상환경 · 압축파일 절대 차단
+.env
+.env.*
+*.log
+fzone_log.txt
+fzone_watchlist.json
+nzone_watchlist.json
+fzone_state.json
+fzone_state_test.json
+fzone_daily_pnl.json
+fzone_history.json
+fzone_test_history.json
+fzone_telegram_config.json
+fzone_trading_config.json
+fzone_scanner_config.json
+nzone_scanner_config.json
+dashboard_config.json
+custom_config.json
+jannabi_api_config.json
+.fzone_bot.lock
+.fzone_bot.pid
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.tmp
+*.zip
+
+# 배포자 로컬 전용 자동 배포 스크립트 (GitHub 업로드 및 지인 PC 배포 제외)
+deploy_github.bat
+deploy_github_sync.py

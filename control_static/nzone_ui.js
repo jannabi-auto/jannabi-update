@@ -138,7 +138,7 @@
         const n2Txt = item.n2_price > 0 ? fmtWon(item.n2_price) : "-";
         const n3Txt = item.n3_price > 0 ? fmtWon(item.n3_price) : "-";
         const n4Txt = item.n4_price > 0
-          ? `<span class="sl-lock" title="포착일 고가 대비 -12% 고정 손절선">🔒 ${fmtWon(item.n4_price)}</span>`
+          ? `<span class="sl-lock" title="N4 고정 손절선">🔒 ${fmtWon(item.n4_price)}</span>`
           : "-";
 
         let holdTxt = "";

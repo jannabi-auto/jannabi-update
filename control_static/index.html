@@ -6,7 +6,7 @@
   <title>🐵 잔나비</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261230-ui2" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261231-chart" />
   <link rel="stylesheet" href="/static/dashboard.css?v=20261230-ui2" />
   <link rel="stylesheet" href="/static/redesign.css?v=20261230-v12" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
@@ -297,17 +297,17 @@
                 <div class="rules-group">
                   <div class="rules-group-title">J존 (눌림목 · 당일 고점 자동 갱신)</div>
                   <div class="rule-chips">
-                    <span class="rule-chip">J1 -9% (45%)</span>
-                    <span class="rule-chip">J2 -11% (45%)</span>
-                    <span class="rule-chip danger">J3 -13% 전량 손절 (고정)</span>
+                    <span class="rule-chip">J1 1차 매수 (45%)</span>
+                    <span class="rule-chip">J2 2차 매수 (45%)</span>
+                    <span class="rule-chip danger">J3 전량 손절 (고정)</span>
                     <span class="rule-chip up" id="tpRuleChip">익절 +4%(50%) · +5%(25%) · +6%(잔량) · 익절후 본절청산</span>
                   </div>
                 </div>
                 <div class="rules-group">
                   <div class="rules-group-title">N존 (급등주 익일 눌림 · 포착일 고가 고정)</div>
                   <div class="rule-chips">
-                    <span class="rule-chip nzone-chip">N1 -3%(33%) · N2 -6%(33%) · N3 -9%(34%)</span>
-                    <span class="rule-chip danger">N4 -12% 전량 손절 (고정)</span>
+                    <span class="rule-chip nzone-chip">N1(33%) · N2(33%) · N3(34%) 분할 매수</span>
+                    <span class="rule-chip danger">N4 전량 손절 (고정)</span>
                     <span class="rule-chip up">익절 +5%(50%) · +6%(25%) · +7%(잔량) · 본절청산</span>
                   </div>
                 </div>
@@ -528,9 +528,9 @@
                 <th class="align-left">감시상태</th>
                 <th>현재가 (등락률)</th>
                 <th>기준고점</th>
-                <th>J1 (-9%)</th>
-                <th>J2 (-11%)</th>
-                <th>J3 (-13% 손절)</th>
+                <th>J1</th>
+                <th>J2</th>
+                <th>J3 (손절)</th>
                 <th>보유 / 평가·실현손익</th>
                 <th class="align-center">단계</th>
                 <th class="align-center">관리</th>
@@ -551,10 +551,10 @@
                 <th class="align-left">감시상태</th>
                 <th>현재가 (등락률)</th>
                 <th title="포착일 장 마감 기준 1회 확정·고정">기준고점(고정)</th>
-                <th>N1 (-3%)</th>
-                <th>N2 (-6%)</th>
-                <th>N3 (-9%)</th>
-                <th>N4 (-12% 손절)</th>
+                <th>N1</th>
+                <th>N2</th>
+                <th>N3</th>
+                <th>N4 (손절)</th>
                 <th>보유 / 평가·실현손익</th>
                 <th class="align-center">단계</th>
                 <th class="align-center">관리</th>
@@ -1476,13 +1476,19 @@
           </div>
 
           <div class="sc-ma-group" id="scMaGroup" aria-label="이동평균선">
-            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="5" checked /><span class="sc-ma-dot" style="background:#facc15"></span>5</label>
-            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="10" checked /><span class="sc-ma-dot" style="background:#f472b6"></span>10</label>
-            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="20" checked /><span class="sc-ma-dot" style="background:#22c55e"></span>20</label>
-            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="60" checked /><span class="sc-ma-dot" style="background:#a855f7"></span>60</label>
-            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="120" /><span class="sc-ma-dot" style="background:#94a3b8"></span>120</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="5" checked /><span class="sc-ma-dot" style="background:#D97706"></span>5</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="10" checked /><span class="sc-ma-dot" style="background:#DB2777"></span>10</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="20" checked /><span class="sc-ma-dot" style="background:#16A34A"></span>20</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="60" checked /><span class="sc-ma-dot" style="background:#9333EA"></span>60</label>
+            <label class="sc-ma-check"><input type="checkbox" data-sc-ma="120" /><span class="sc-ma-dot" style="background:#64748B"></span>120</label>
+            <span class="sc-ctrl-sep" aria-hidden="true"></span>
+            <label class="sc-ma-check sc-vol-check" title="하단 거래량 차트 표시 여부 (기본 OFF)">
+              <input type="checkbox" id="scVolumeToggle" />
+              <span>거래량</span>
+            </label>
           </div>
 
+          <button type="button" class="btn btn-secondary btn-xs sc-theme-btn" id="scThemeToggleBtn" title="차트 밝기 전환 (화이트 / 다크)">☀️ 화이트</button>
           <button type="button" class="btn btn-secondary btn-xs" id="scRefreshBtn" title="차트 강제 새로고침">↻</button>
           <button type="button" class="modal-close" id="scModalCloseBtn" aria-label="닫기">✕</button>
         </div>
@@ -1500,8 +1506,8 @@
 
   <script src="/static/dashboard.js?v=20261230-search" defer></script>
   <script src="/static/market_extra.js?v=20261230-ui2" defer></script>
-  <script src="/static/stock_chart_modal.js?v=20261230-ui2" defer></script>
-  <script src="/static/nzone_ui.js?v=20261230-scan2" defer></script>
+  <script src="/static/stock_chart_modal.js?v=20261231-tima2" defer></script>
+  <script src="/static/nzone_ui.js?v=20261231-hidepct" defer></script>
   <script src="/static/app.js?v=20261231-v122" defer></script>
 </body>
 </html>
